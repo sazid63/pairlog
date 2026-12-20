@@ -1,10 +1,14 @@
+[workspace]
+members = ["src-tauri"]
+resolver = "2"
+
 [package]
 name = "pairlog"
 version = "0.1.0"
 edition = "2021"
-description = "A small CLI and core library for logging pair-programming sessions"
+description = "A tiny, zero-dependency pair-programming session logger"
 license = "MIT"
-repository = "https://github.com/sazid63/pairlog"
+repository = "https://github.com/sazid63/pairing-journal"
 authors = ["Sajid Hossain", "Mithila Islam"]
 
 [lib]
