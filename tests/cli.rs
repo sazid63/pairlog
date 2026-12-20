@@ -1,0 +1,130 @@
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+fn binary() -> &'static str {
+    env!("CARGO_BIN_EXE_pairlog")
+}
+
+fn scratch_path(name: &str) -> PathBuf {
+    let directory =
+        std::env::temp_dir().join(format!("pairlog-test-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&directory);
+    fs::create_dir_all(&directory).unwrap();
+    directory.join("sessions.tsv")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(binary()).args(args).output().unwrap()
+}
+
+#[test]
+fn add_list_and_report_flow() {
+    let file = scratch_path("flow");
+    let file_arg = file.to_str().unwrap();
+
+    let add_one = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-12-21",
+        "--driver",
+        "Mithila Islam",
+        "--navigator",
+        "Sajid Hossain",
+        "--minutes",
+        "45",
+        "--summary",
+        "Built the first CLI command",
+    ]);
+    assert!(add_one.status.success(), "{add_one:?}");
+
+    let add_two = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-12-21",
+        "--driver",
+        "Sajid Hossain",
+        "--navigator",
+        "Mithila Islam",
+        "--minutes",
+        "20",
+        "--summary",
+        "Reviewed the report output",
+    ]);
+    assert!(add_two.status.success(), "{add_two:?}");
+
+    let list = run(&["list", "--file", file_arg]);
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list.status.success());
+    assert!(list_stdout.contains("DATE"));
+    assert!(list_stdout.contains("Built the first CLI command"));
+    assert!(list_stdout.contains("45"));
+
+    let report = run(&["report", "--file", file_arg]);
+    let report_stdout = String::from_utf8_lossy(&report.stdout);
+    assert!(report.status.success());
+    assert!(report_stdout.contains("# Pair programming report"));
+    assert!(report_stdout.contains("- Sessions: 2"));
+    assert!(report_stdout.contains("- Total time: 1h 5m"));
+    assert!(report_stdout.contains("| Mithila Islam + Sajid Hossain | 2 | 65 |"));
+
+    let filtered = run(&["list", "--file", file_arg, "--pair", "mithila"]);
+    let filtered_stdout = String::from_utf8_lossy(&filtered.stdout);
+    assert!(filtered.status.success());
+    assert!(filtered_stdout.contains("Built the first CLI command"));
+    assert!(filtered_stdout.contains("Reviewed the report output"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn rejects_bad_input_with_a_useful_message() {
+    let file = scratch_path("bad-input");
+    let file_arg = file.to_str().unwrap();
+
+    let bad_date = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-02-30",
+        "--driver",
+        "Mithila",
+        "--navigator",
+        "Sajid",
+        "--minutes",
+        "30",
+        "--summary",
+        "Not a real date",
+    ]);
+    assert_eq!(bad_date.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&bad_date.stderr);
+    assert!(stderr.contains("invalid calendar date"));
+    assert!(!file.exists());
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn init_is_idempotent_and_empty_report_is_clear() {
+    let file = scratch_path("init");
+    let file_arg = file.to_str().unwrap();
+
+    let first = run(&["init", "--file", file_arg]);
+    assert!(first.status.success());
+    assert!(String::from_utf8_lossy(&first.stdout).contains("Initialized"));
+
+    let second = run(&["init", "--file", file_arg]);
+    assert!(second.status.success());
+    assert!(String::from_utf8_lossy(&second.stdout).contains("Already initialized"));
+
+    let report = run(&["report", "--file", file_arg]);
+    assert!(report.status.success());
+    assert!(String::from_utf8_lossy(&report.stdout).contains("No sessions logged yet."));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

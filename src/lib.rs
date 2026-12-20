@@ -1,0 +1,570 @@
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Header written to new PairLog TSV files.
+pub const HEADER: &str = "date\tdriver\tnavigator\tminutes\tsummary";
+
+/// One completed pair-programming session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub date: String,
+    pub driver: String,
+    pub navigator: String,
+    pub minutes: u32,
+    pub summary: String,
+}
+
+/// Aggregate numbers for a slice of sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stats {
+    pub sessions: usize,
+    pub total_minutes: u32,
+    pub pairs: Vec<PairTotal>,
+}
+
+/// Totals for one unordered pair of people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairTotal {
+    pub pair: String,
+    pub sessions: usize,
+    pub minutes: u32,
+}
+
+impl Session {
+    /// Validate and build a session.
+    pub fn new(
+        date: &str,
+        driver: &str,
+        navigator: &str,
+        minutes: u32,
+        summary: &str,
+    ) -> Result<Self, String> {
+        validate_date(date)?;
+        let driver = clean_field("driver", driver, 60)?;
+        let navigator = clean_field("navigator", navigator, 60)?;
+        let summary = clean_field("summary", summary, 280)?;
+
+        if minutes == 0 || minutes > 1_440 {
+            return Err("minutes must be between 1 and 1440".to_string());
+        }
+        if driver.eq_ignore_ascii_case(&navigator) {
+            return Err("driver and navigator must be different people".to_string());
+        }
+
+        Ok(Self {
+            date: date.to_string(),
+            driver,
+            navigator,
+            minutes,
+            summary,
+        })
+    }
+
+    /// Parse one data row in the PairLog TSV format.
+    pub fn from_tsv(line: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() != 5 {
+            return Err(format!(
+                "expected 5 tab-separated fields, found {}",
+                parts.len()
+            ));
+        }
+        let minutes = parts[3]
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("invalid minutes value: {:?}", parts[3]))?;
+        Self::new(parts[0].trim(), parts[1], parts[2], minutes, parts[4])
+    }
+
+    /// Serialize the session as one TSV row.
+    pub fn to_tsv(&self) -> String {
+        format!(
+            "{}\t{}\t{}\t{}\t{}",
+            self.date, self.driver, self.navigator, self.minutes, self.summary
+        )
+    }
+
+    /// Whether `person` matches either the driver or the navigator.
+    ///
+    /// Matching is case-insensitive and accepts a full name or part of a name,
+    /// so `--pair mithila` matches `Mithila Islam`.
+    pub fn involves(&self, person: &str) -> bool {
+        let needle = person.trim().to_lowercase();
+        if needle.is_empty() {
+            return false;
+        }
+        self.driver.to_lowercase().contains(&needle)
+            || self.navigator.to_lowercase().contains(&needle)
+    }
+
+    /// Stable, unordered label for the pair, e.g. `Mithila Islam + Sajid Hossain`.
+    pub fn pair_label(&self) -> String {
+        let mut names = [self.driver.as_str(), self.navigator.as_str()];
+        names.sort_by_key(|name| name.to_lowercase());
+        format!("{} + {}", names[0], names[1])
+    }
+}
+
+/// Validate a `YYYY-MM-DD` calendar date.
+pub fn validate_date(date: &str) -> Result<(), String> {
+    let bytes = date.as_bytes();
+    let shape_ok = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
+
+    if !shape_ok {
+        return Err(format!("date must use YYYY-MM-DD format: {date:?}"));
+    }
+
+    let year = date[0..4]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid year in date: {date}"))?;
+    let month = date[5..7]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid month in date: {date}"))?;
+    let day = date[8..10]
+        .parse::<u32>()
+        .map_err(|_| format!("invalid day in date: {date}"))?;
+
+    if year == 0 || !(1..=12).contains(&month) {
+        return Err(format!("invalid calendar date: {date}"));
+    }
+    if day == 0 || day > days_in_month(year, month) {
+        return Err(format!("invalid calendar date: {date}"));
+    }
+    Ok(())
+}
+
+fn clean_field(label: &str, value: &str, max_chars: usize) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} cannot be empty"));
+    }
+    if trimmed
+        .chars()
+        .any(|character| character == '\t' || character == '\n' || character == '\r')
+    {
+        return Err(format!("{label} cannot contain tabs or newlines"));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(format!("{label} must be at most {max_chars} characters"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn is_leap_year(year: u32) -> bool {
+    (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
+}
+
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 0,
+    }
+}
+
+/// Format a duration as `45m`, `2h`, or `1h 5m`.
+pub fn format_duration(minutes: u32) -> String {
+    let hours = minutes / 60;
+    let remainder = minutes % 60;
+    match (hours, remainder) {
+        (0, mins) => format!("{mins}m"),
+        (hours, 0) => format!("{hours}h"),
+        (hours, mins) => format!("{hours}h {mins}m"),
+    }
+}
+
+/// Keep only sessions involving `person` (case-insensitive). `None` keeps everything.
+pub fn filter_by_person(sessions: &[Session], person: Option<&str>) -> Vec<Session> {
+    sessions
+        .iter()
+        .filter(|session| person.map(|name| session.involves(name)).unwrap_or(true))
+        .cloned()
+        .collect()
+}
+
+/// Compute totals across a set of sessions.
+pub fn summarize(sessions: &[Session]) -> Stats {
+    let total_minutes = sessions.iter().map(|session| session.minutes).sum();
+    let mut pairs: BTreeMap<String, (String, usize, u32)> = BTreeMap::new();
+
+    for session in sessions {
+        let label = session.pair_label();
+        let key = label.to_lowercase();
+        let entry = pairs.entry(key).or_insert((label, 0, 0));
+        entry.1 += 1;
+        entry.2 += session.minutes;
+    }
+
+    let mut pairs: Vec<PairTotal> = pairs
+        .into_values()
+        .map(|(pair, sessions, minutes)| PairTotal {
+            pair,
+            sessions,
+            minutes,
+        })
+        .collect();
+
+    pairs.sort_by(|left, right| {
+        right
+            .minutes
+            .cmp(&left.minutes)
+            .then_with(|| left.pair.to_lowercase().cmp(&right.pair.to_lowercase()))
+    });
+
+    Stats {
+        sessions: sessions.len(),
+        total_minutes,
+        pairs,
+    }
+}
+
+/// Render a plain-text table for the `list` command.
+pub fn render_list(sessions: &[Session]) -> String {
+    if sessions.is_empty() {
+        return "No sessions logged yet.".to_string();
+    }
+
+    let headings = ["DATE", "DRIVER", "NAVIGATOR", "MIN", "SUMMARY"];
+    let mut rows: Vec<[String; 5]> = sessions
+        .iter()
+        .map(|session| {
+            [
+                session.date.clone(),
+                session.driver.clone(),
+                session.navigator.clone(),
+                session.minutes.to_string(),
+                session.summary.clone(),
+            ]
+        })
+        .collect();
+
+    let mut widths = [0usize; 5];
+    for (index, heading) in headings.iter().enumerate() {
+        widths[index] = heading.chars().count();
+    }
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            widths[index] = widths[index].max(cell.chars().count());
+        }
+    }
+
+    let mut output = String::new();
+    output.push_str(&format_row(&headings.map(String::from), &widths));
+    output.push('\n');
+    for row in rows.drain(..) {
+        output.push_str(&format_row(&row, &widths));
+        output.push('\n');
+    }
+    output.trim_end().to_string()
+}
+
+fn format_row(cells: &[String; 5], widths: &[usize; 5]) -> String {
+    let mut output = String::new();
+    for (index, cell) in cells.iter().enumerate() {
+        if index == 3 {
+            let _ = write!(&mut output, "{:>width$}", cell, width = widths[index]);
+        } else {
+            let _ = write!(&mut output, "{:<width$}", cell, width = widths[index]);
+        }
+        if index < cells.len() - 1 {
+            output.push_str("  ");
+        }
+    }
+    output
+}
+
+/// Render a Markdown report suitable for a PR description, standup note, or README.
+pub fn render_report(sessions: &[Session]) -> String {
+    if sessions.is_empty() {
+        return "# Pair programming report\n\nNo sessions logged yet.\n".to_string();
+    }
+
+    let stats = summarize(sessions);
+    let mut output = String::new();
+    let _ = writeln!(&mut output, "# Pair programming report\n");
+    let _ = writeln!(&mut output, "- Sessions: {}", stats.sessions);
+    let _ = writeln!(
+        &mut output,
+        "- Total time: {}\n",
+        format_duration(stats.total_minutes)
+    );
+
+    let _ = writeln!(&mut output, "## Pairs\n");
+    let _ = writeln!(&mut output, "| Pair | Sessions | Minutes |");
+    let _ = writeln!(&mut output, "|---|---:|---:|");
+    for pair in &stats.pairs {
+        let _ = writeln!(
+            &mut output,
+            "| {} | {} | {} |",
+            escape_markdown_cell(&pair.pair),
+            pair.sessions,
+            pair.minutes
+        );
+    }
+
+    let _ = writeln!(&mut output, "\n## Sessions\n");
+    let _ = writeln!(
+        &mut output,
+        "| Date | Driver | Navigator | Minutes | Summary |"
+    );
+    let _ = writeln!(&mut output, "|---|---|---|---:|---|");
+    for session in sessions {
+        let _ = writeln!(
+            &mut output,
+            "| {} | {} | {} | {} | {} |",
+            escape_markdown_cell(&session.date),
+            escape_markdown_cell(&session.driver),
+            escape_markdown_cell(&session.navigator),
+            session.minutes,
+            escape_markdown_cell(&session.summary)
+        );
+    }
+
+    output
+}
+
+fn escape_markdown_cell(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('|', "\\|")
+}
+
+/// Load sessions from a TSV file. A missing file is treated as an empty log.
+pub fn load_sessions(path: &Path) -> Result<Vec<Session>, String> {
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+
+    let text = fs::read_to_string(path)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    let mut sessions = Vec::new();
+
+    for (index, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim_end_matches('\r');
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == HEADER {
+            continue;
+        }
+        let session = Session::from_tsv(line)
+            .map_err(|error| format!("{}:{}: {error}", path.display(), index + 1))?;
+        sessions.push(session);
+    }
+
+    Ok(sessions)
+}
+
+/// Append one session to a TSV file, creating the parent directory and header if needed.
+pub fn append_session(path: &Path, session: &Session) -> Result<(), String> {
+    ensure_parent(path)?;
+    let needs_header = !path.exists()
+        || fs::metadata(path)
+            .map(|metadata| metadata.len() == 0)
+            .unwrap_or(true);
+
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+
+    if needs_header {
+        writeln!(file, "{HEADER}")
+            .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    }
+    writeln!(file, "{}", session.to_tsv())
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
+/// Create an empty data file with its header. Returns `false` if a non-empty file already exists.
+pub fn init_file(path: &Path) -> Result<bool, String> {
+    if path.exists()
+        && fs::metadata(path)
+            .map(|metadata| metadata.len() > 0)
+            .unwrap_or(false)
+    {
+        return Ok(false);
+    }
+
+    ensure_parent(path)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+    writeln!(file, "{HEADER}")
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    Ok(true)
+}
+
+fn ensure_parent(path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!("failed to create directory {}: {error}", parent.display())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// Today's date in UTC as `YYYY-MM-DD`.
+pub fn today_utc() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let shifted = days_since_epoch + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let day_of_era = shifted - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = (day_of_year - (153 * month_prime + 2) / 5 + 1) as u32;
+    let month = (if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    }) as u32;
+    (year + if month <= 2 { 1 } else { 0 }, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_session_round_trips_through_tsv() {
+        let session = Session::new(
+            "2026-12-21",
+            "Mithila Islam",
+            "Sajid Hossain",
+            45,
+            "Built the first CLI command",
+        )
+        .unwrap();
+        assert_eq!(Session::from_tsv(&session.to_tsv()).unwrap(), session);
+    }
+
+    #[test]
+    fn rejects_invalid_dates() {
+        for bad_date in [
+            "2026-02-30",
+            "2026-13-01",
+            "2026-00-10",
+            "26-01-01",
+            "2026/01/01",
+            "2026-1-01",
+        ] {
+            assert!(
+                Session::new(bad_date, "A", "B", 10, "Work").is_err(),
+                "expected {bad_date} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_leap_day_only_in_leap_years() {
+        assert!(Session::new("2024-02-29", "A", "B", 10, "Work").is_ok());
+        assert!(Session::new("2025-02-29", "A", "B", 10, "Work").is_err());
+    }
+
+    #[test]
+    fn rejects_tabs_and_newlines_in_fields() {
+        assert!(Session::new("2026-12-21", "A", "B", 10, "line\nbreak").is_err());
+        assert!(Session::new("2026-12-21", "A\tA", "B", 10, "Work").is_err());
+    }
+
+    #[test]
+    fn rejects_same_person_and_out_of_range_minutes() {
+        assert!(Session::new("2026-12-21", "Sajid", "sajid", 10, "Work").is_err());
+        assert!(Session::new("2026-12-21", "A", "B", 0, "Work").is_err());
+        assert!(Session::new("2026-12-21", "A", "B", 1_441, "Work").is_err());
+    }
+
+    #[test]
+    fn summary_totals_pairs_and_sorts_by_minutes() {
+        let sessions = vec![
+            Session::new("2026-12-19", "A", "B", 30, "First").unwrap(),
+            Session::new("2026-12-20", "B", "A", 40, "Second").unwrap(),
+            Session::new("2026-12-21", "A", "C", 20, "Third").unwrap(),
+        ];
+        let stats = summarize(&sessions);
+        assert_eq!(stats.sessions, 3);
+        assert_eq!(stats.total_minutes, 90);
+        assert_eq!(stats.pairs.len(), 2);
+        assert_eq!(stats.pairs[0].pair, "A + B");
+        assert_eq!(stats.pairs[0].sessions, 2);
+        assert_eq!(stats.pairs[0].minutes, 70);
+        assert_eq!(stats.pairs[1].pair, "A + C");
+    }
+
+    #[test]
+    fn filters_by_full_or_partial_name_case_insensitively() {
+        let sessions = vec![
+            Session::new("2026-12-21", "Mithila Islam", "Sajid Hossain", 45, "CLI").unwrap(),
+            Session::new("2026-12-21", "Sajid Hossain", "Mithila Islam", 20, "Tests").unwrap(),
+            Session::new("2026-12-21", "Alice", "Bob", 15, "Other").unwrap(),
+        ];
+        assert_eq!(filter_by_person(&sessions, None).len(), 3);
+        assert_eq!(filter_by_person(&sessions, Some("mithila")).len(), 2);
+        assert_eq!(filter_by_person(&sessions, Some("Mithila Islam")).len(), 2);
+        assert_eq!(filter_by_person(&sessions, Some("alice")).len(), 1);
+        assert_eq!(filter_by_person(&sessions, Some("nobody")).len(), 0);
+        assert_eq!(filter_by_person(&sessions, Some("  ")).len(), 0);
+    }
+
+    #[test]
+    fn report_contains_totals_and_escapes_pipes() {
+        let sessions = vec![
+            Session::new("2026-12-21", "Mithila", "Sajid", 45, "CLI | parser").unwrap(),
+            Session::new("2026-12-21", "Sajid", "Mithila", 20, "Tests").unwrap(),
+        ];
+        let report = render_report(&sessions);
+        assert!(report.contains("# Pair programming report"));
+        assert!(report.contains("- Sessions: 2"));
+        assert!(report.contains("- Total time: 1h 5m"));
+        assert!(report.contains("| Mithila + Sajid | 2 | 65 |"));
+        assert!(report.contains("CLI \\| parser"));
+    }
+
+    #[test]
+    fn empty_report_and_list_are_friendly() {
+        assert!(render_report(&[]).contains("No sessions logged yet."));
+        assert_eq!(render_list(&[]), "No sessions logged yet.");
+    }
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(format_duration(45), "45m");
+        assert_eq!(format_duration(120), "2h");
+        assert_eq!(format_duration(125), "2h 5m");
+    }
+
+    #[test]
+    fn converts_days_since_epoch_to_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+    }
+}
