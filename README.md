@@ -1,8 +1,17 @@
 # PairLog
 
-A small desktop app and command-line tool for keeping a shared log of pair-programming sessions.
+A small desktop app for keeping a shared log of pair-programming sessions. Built with Rust, Tauri, and plain HTML/CSS/JavaScript.
 
-PairLog records who drove, who navigated, how long the session took, and what the pair worked on. Sessions are stored in a plain tab-separated file on the computer.
+Sajid and Mithila use it to note who drove, who navigated, how long they worked, and what they finished. The data stays in one plain text file on the computer.
+
+![PairLog desktop app](docs/screenshot.png)
+
+## What it does
+
+- Add a session with driver, navigator, date, minutes, and a short summary.
+- Filter the session log by person.
+- Copy a Markdown report for a standup note or pull request.
+- Store everything locally in `sessions.tsv`.
 
 ## Run the desktop app
 
@@ -18,9 +27,11 @@ Build a desktop binary and installer:
 cargo tauri build
 ```
 
-On Windows the built executable is under `target/release/pairlog-app.exe`. The app data file is stored in the system app-data folder, and its path is shown in the top-right corner of the window.
+On Windows the built executable is under `target/release/pairlog-app.exe`.
 
 ## Run the CLI
+
+The repository also keeps a small command-line version in the root crate:
 
 ```sh
 cargo run -- add --driver "Mithila Islam" --navigator "Sajid Hossain" --minutes 45 --summary "Built the session form"
@@ -28,9 +39,27 @@ cargo run -- list
 cargo run -- report
 ```
 
-CLI sessions are written to `.pairlog/sessions.tsv` by default. Use `--file <path>` to point at another file.
+Try the report with the sample data:
 
-## Development
+```sh
+cargo run -- report --file examples/sessions.tsv
+```
+
+CLI sessions are stored in `.pairlog/sessions.tsv` by default. The desktop app stores its data in the system app-data folder; the current path is shown in the top-right corner of the window.
+
+## Project layout
+
+```text
+.
+|-- src/, tests/       # CLI library and command-line binary
+|-- src-tauri/         # Tauri desktop shell and Rust commands
+|-- ui/                # Desktop interface (HTML, CSS, JavaScript)
+|-- examples/          # Sample sessions and a generated report
+|-- CONTRIBUTING.md
+`-- Cargo.toml         # Workspace and CLI package
+```
+
+## Development checks
 
 ```sh
 cargo fmt --all -- --check
