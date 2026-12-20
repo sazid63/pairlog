@@ -1,0 +1,107 @@
+use std::path::PathBuf;
+
+use pairlog::{append_session, filter_by_person, load_sessions, render_report, Session};
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
+
+/// A session sent to the desktop UI.
+#[derive(Debug, Serialize)]
+struct SessionView {
+    date: String,
+    driver: String,
+    navigator: String,
+    minutes: u32,
+    summary: String,
+}
+
+impl From<Session> for SessionView {
+    fn from(session: Session) -> Self {
+        Self {
+            date: session.date,
+            driver: session.driver,
+            navigator: session.navigator,
+            minutes: session.minutes,
+            summary: session.summary,
+        }
+    }
+}
+
+fn normalize_pair(pair: Option<String>) -> Option<String> {
+    pair.map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn data_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("could not resolve the app data directory: {error}"))?;
+    Ok(directory.join("sessions.tsv"))
+}
+
+#[tauri::command]
+fn list_sessions(app: AppHandle, pair: Option<String>) -> Result<Vec<SessionView>, String> {
+    let path = data_path(&app)?;
+    let sessions = load_sessions(&path)?;
+    let pair = normalize_pair(pair);
+    Ok(filter_by_person(&sessions, pair.as_deref())
+        .into_iter()
+        .map(SessionView::from)
+        .collect())
+}
+
+#[tauri::command]
+fn add_session(
+    app: AppHandle,
+    date: String,
+    driver: String,
+    navigator: String,
+    minutes: u32,
+    summary: String,
+) -> Result<SessionView, String> {
+    let session = Session::new(&date, &driver, &navigator, minutes, &summary)?;
+    let path = data_path(&app)?;
+    append_session(&path, &session)?;
+    Ok(SessionView::from(session))
+}
+
+#[tauri::command]
+fn build_report(app: AppHandle, pair: Option<String>) -> Result<String, String> {
+    let path = data_path(&app)?;
+    let sessions = load_sessions(&path)?;
+    let pair = normalize_pair(pair);
+    let filtered = filter_by_person(&sessions, pair.as_deref());
+    Ok(render_report(&filtered))
+}
+
+#[tauri::command]
+fn data_file(app: AppHandle) -> Result<String, String> {
+    Ok(data_path(&app)?.display().to_string())
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            list_sessions,
+            add_session,
+            build_report,
+            data_file
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running PairLog");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_pair;
+
+    #[test]
+    fn empty_filters_become_none() {
+        assert_eq!(normalize_pair(None), None);
+        assert_eq!(normalize_pair(Some("   ".to_string())), None);
+        assert_eq!(
+            normalize_pair(Some("  Mithila  ".to_string())),
+            Some("Mithila".to_string())
+        );
+    }
+}

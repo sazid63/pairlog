@@ -1,0 +1,338 @@
+const { invoke } = window.__TAURI__.core;
+
+const elements = {
+  dataPath: document.getElementById("dataPath"),
+  statSessions: document.getElementById("statSessions"),
+  statSessionsHint: document.getElementById("statSessionsHint"),
+  statTime: document.getElementById("statTime"),
+  statPairs: document.getElementById("statPairs"),
+  sessionForm: document.getElementById("sessionForm"),
+  driver: document.getElementById("driver"),
+  navigator: document.getElementById("navigator"),
+  minutes: document.getElementById("minutes"),
+  date: document.getElementById("date"),
+  summary: document.getElementById("summary"),
+  formError: document.getElementById("formError"),
+  submitButton: document.getElementById("submitButton"),
+  exampleButton: document.getElementById("exampleButton"),
+  filterInput: document.getElementById("filterInput"),
+  clearFilter: document.getElementById("clearFilter"),
+  sessionTable: document.getElementById("sessionTable"),
+  sessionRows: document.getElementById("sessionRows"),
+  emptyState: document.getElementById("emptyState"),
+  emptyTitle: document.getElementById("emptyTitle"),
+  emptyText: document.getElementById("emptyText"),
+  logCount: document.getElementById("logCount"),
+  filterNote: document.getElementById("filterNote"),
+  reportPreview: document.getElementById("reportPreview"),
+  copyReport: document.getElementById("copyReport"),
+  refreshReport: document.getElementById("refreshReport"),
+  toast: document.getElementById("toast"),
+};
+
+const state = {
+  filter: "",
+  sessions: [],
+  toastTimer: null,
+  filterTimer: null,
+};
+
+function localToday() {
+  const now = new Date();
+  const local = new Date(now.getTime() - now.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 10);
+}
+
+function formatDuration(totalMinutes) {
+  const minutes = Number(totalMinutes) || 0;
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  if (hours === 0) return `${remainder}m`;
+  if (remainder === 0) return `${hours}h`;
+  return `${hours}h ${remainder}m`;
+}
+
+function plural(count, singular, pluralWord = `${singular}s`) {
+  return count === 1 ? singular : pluralWord;
+}
+
+function uniquePairCount(sessions) {
+  const pairs = new Set();
+  for (const session of sessions) {
+    const names = [session.driver.toLowerCase(), session.navigator.toLowerCase()].sort();
+    pairs.add(names.join("\u0000"));
+  }
+  return pairs.size;
+}
+
+function showToast(message) {
+  window.clearTimeout(state.toastTimer);
+  elements.toast.textContent = message;
+  elements.toast.hidden = false;
+  state.toastTimer = window.setTimeout(() => {
+    elements.toast.hidden = true;
+  }, 2600);
+}
+
+function showFormError(message) {
+  elements.formError.textContent = message;
+  elements.formError.hidden = false;
+}
+
+function clearFormError() {
+  elements.formError.textContent = "";
+  elements.formError.hidden = true;
+}
+
+function setSubmitting(isSubmitting) {
+  elements.submitButton.disabled = isSubmitting;
+  elements.submitButton.classList.toggle("is-loading", isSubmitting);
+  elements.submitButton.querySelector(".button-label").textContent = isSubmitting
+    ? "Adding..."
+    : "Add session";
+}
+
+function initials(name) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function personCell(name, className) {
+  const cell = document.createElement("td");
+  cell.className = className;
+  const wrapper = document.createElement("span");
+  wrapper.className = "person";
+  const avatar = document.createElement("span");
+  avatar.className = "avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.textContent = initials(name);
+  const label = document.createElement("span");
+  label.textContent = name;
+  wrapper.append(avatar, label);
+  cell.append(wrapper);
+  return cell;
+}
+
+function renderStats(sessions) {
+  elements.statSessions.textContent = String(sessions.length);
+  elements.statTime.textContent = formatDuration(
+    sessions.reduce((total, session) => total + Number(session.minutes || 0), 0),
+  );
+  elements.statPairs.textContent = String(uniquePairCount(sessions));
+
+  if (state.filter.trim()) {
+    elements.statSessionsHint.textContent = `Matching "${state.filter.trim()}"`;
+  } else if (sessions.length === 0) {
+    elements.statSessionsHint.textContent = "No sessions yet";
+  } else {
+    elements.statSessionsHint.textContent = "All time";
+  }
+}
+
+function renderTable(sessions) {
+  elements.sessionRows.replaceChildren();
+
+  const filtered = Boolean(state.filter.trim());
+  if (sessions.length === 0) {
+    elements.sessionTable.hidden = true;
+    elements.emptyState.hidden = false;
+    elements.emptyTitle.textContent = filtered ? "No matching sessions" : "No sessions yet";
+    elements.emptyText.textContent = filtered
+      ? `No one matching "${state.filter.trim()}" is in the log yet. Try another name or clear the filter.`
+      : "Log your first pairing session and it will show up here.";
+  } else {
+    elements.sessionTable.hidden = false;
+    elements.emptyState.hidden = true;
+
+    for (const session of sessions) {
+      const row = document.createElement("tr");
+
+      const dateCell = document.createElement("td");
+      dateCell.className = "date-cell";
+      dateCell.textContent = session.date;
+
+      const minutesCell = document.createElement("td");
+      minutesCell.className = "minutes-cell";
+      minutesCell.textContent = String(session.minutes);
+
+      const summaryCell = document.createElement("td");
+      summaryCell.className = "summary-cell";
+      summaryCell.textContent = session.summary;
+      summaryCell.title = session.summary;
+
+      row.append(
+        dateCell,
+        personCell(session.driver, "driver-cell"),
+        personCell(session.navigator, "navigator-cell"),
+        minutesCell,
+        summaryCell,
+      );
+      elements.sessionRows.append(row);
+    }
+  }
+
+  elements.logCount.textContent = `${sessions.length} ${plural(sessions.length, "session")}`;
+  elements.filterNote.hidden = !filtered;
+  elements.filterNote.textContent = filtered
+    ? `Filtered by "${state.filter.trim()}"`
+    : "";
+}
+
+function renderReport(markdown) {
+  elements.reportPreview.textContent = markdown.trimEnd();
+}
+
+async function loadData() {
+  const pair = state.filter.trim() || null;
+  try {
+    const [sessions, report] = await Promise.all([
+      invoke("list_sessions", { pair }),
+      invoke("build_report", { pair }),
+    ]);
+    state.sessions = sessions;
+    renderStats(sessions);
+    renderTable(sessions);
+    renderReport(report);
+  } catch (error) {
+    showToast(`Could not load sessions: ${error}`);
+  }
+}
+
+async function handleSubmit(event) {
+  event.preventDefault();
+  clearFormError();
+
+  const payload = {
+    date: elements.date.value,
+    driver: elements.driver.value.trim(),
+    navigator: elements.navigator.value.trim(),
+    minutes: Number(elements.minutes.value),
+    summary: elements.summary.value.trim(),
+  };
+
+  if (
+    !payload.date ||
+    !payload.driver ||
+    !payload.navigator ||
+    !payload.summary ||
+    !Number.isInteger(payload.minutes)
+  ) {
+    showFormError("Fill in both people, the date, minutes, and a short summary before adding.");
+    return;
+  }
+
+  setSubmitting(true);
+  try {
+    const saved = await invoke("add_session", payload);
+
+    // If an active filter would hide the new session, clear it so the user sees the entry.
+    if (state.filter.trim()) {
+      const needle = state.filter.trim().toLowerCase();
+      const matches =
+        saved.driver.toLowerCase().includes(needle) ||
+        saved.navigator.toLowerCase().includes(needle);
+      if (!matches) {
+        elements.filterInput.value = "";
+        state.filter = "";
+        elements.clearFilter.hidden = true;
+      }
+    }
+
+    elements.summary.value = "";
+    elements.minutes.value = "";
+    clearFormError();
+    await loadData();
+    showToast("Session added to your log.");
+    elements.summary.focus();
+  } catch (error) {
+    showFormError(String(error));
+  } finally {
+    setSubmitting(false);
+  }
+}
+
+function fillExample() {
+  elements.driver.value = "Mithila Islam";
+  elements.navigator.value = "Sajid Hossain";
+  elements.minutes.value = "45";
+  elements.date.value = localToday();
+  elements.summary.value = "Built the session form and wired it to the Rust backend.";
+  clearFormError();
+  elements.summary.focus();
+  showToast("Example filled in. Edit anything before saving.");
+}
+
+function handleFilterInput() {
+  state.filter = elements.filterInput.value;
+  elements.clearFilter.hidden = state.filter.length === 0;
+  window.clearTimeout(state.filterTimer);
+  state.filterTimer = window.setTimeout(() => {
+    loadData();
+  }, 180);
+}
+
+function clearFilter() {
+  window.clearTimeout(state.filterTimer);
+  elements.filterInput.value = "";
+  state.filter = "";
+  elements.clearFilter.hidden = true;
+  loadData();
+  elements.filterInput.focus();
+}
+
+async function copyReport() {
+  const text = elements.reportPreview.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast("Markdown report copied.");
+    return;
+  } catch {
+    // Fall back to a temporary textarea for webviews that restrict the clipboard API.
+  }
+
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.setAttribute("readonly", "");
+  helper.style.position = "fixed";
+  helper.style.opacity = "0";
+  document.body.append(helper);
+  helper.select();
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } catch {
+    copied = false;
+  }
+  helper.remove();
+  showToast(copied ? "Markdown report copied." : "Could not copy automatically. Select the report text instead.");
+}
+
+async function refreshReport() {
+  await loadData();
+  showToast("Report refreshed.");
+}
+
+async function init() {
+  elements.date.value = localToday();
+
+  try {
+    const dataPath = await invoke("data_file");
+    elements.dataPath.textContent = dataPath;
+    elements.dataPath.title = dataPath;
+  } catch {
+    elements.dataPath.textContent = "Local data file";
+  }
+
+  elements.sessionForm.addEventListener("submit", handleSubmit);
+  elements.exampleButton.addEventListener("click", fillExample);
+  elements.filterInput.addEventListener("input", handleFilterInput);
+  elements.clearFilter.addEventListener("click", clearFilter);
+  elements.copyReport.addEventListener("click", copyReport);
+  elements.refreshReport.addEventListener("click", refreshReport);
+
+  await loadData();
+}
+
+init();

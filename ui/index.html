@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="PairLog is a tiny desktop app for recording pair-programming sessions and turning them into Markdown reports."
+    />
+    <title>PairLog</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="brand-dot brand-dot--left"></span>
+            <span class="brand-dot brand-dot--right"></span>
+          </div>
+          <div>
+            <p class="eyebrow">Pair programming journal</p>
+            <h1>PairLog</h1>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="data-chip" id="dataPath" title="Where your sessions are stored">
+            Loading data file...
+          </span>
+        </div>
+      </header>
+
+      <main>
+        <section class="hero" aria-labelledby="heroTitle">
+          <div class="hero-copy">
+            <p class="kicker">Small sessions, clearly remembered.</p>
+            <h2 id="heroTitle">What did you two ship today?</h2>
+            <p class="hero-text">
+              Write down who paired, how long it took, and what moved forward. PairLog keeps the
+              record in a plain text file you own.
+            </p>
+          </div>
+          <div class="stats" aria-label="Session summary">
+            <article class="stat-card">
+              <span class="stat-label">Sessions</span>
+              <strong id="statSessions">0</strong>
+              <span class="stat-hint" id="statSessionsHint">No sessions yet</span>
+            </article>
+            <article class="stat-card stat-card--accent">
+              <span class="stat-label">Time paired</span>
+              <strong id="statTime">0m</strong>
+              <span class="stat-hint">Driver + navigator</span>
+            </article>
+            <article class="stat-card">
+              <span class="stat-label">Pairs</span>
+              <strong id="statPairs">0</strong>
+              <span class="stat-hint">Unique collaborations</span>
+            </article>
+          </div>
+        </section>
+
+        <div class="workspace">
+          <section class="panel form-panel" aria-labelledby="formTitle">
+            <div class="panel-heading">
+              <div>
+                <p class="section-label">New entry</p>
+                <h3 id="formTitle">Log a session</h3>
+              </div>
+              <button class="ghost-button" id="exampleButton" type="button">Use an example</button>
+            </div>
+
+            <form id="sessionForm" novalidate>
+              <div class="field-grid">
+                <label class="field">
+                  <span>Driver</span>
+                  <input
+                    id="driver"
+                    name="driver"
+                    type="text"
+                    maxlength="60"
+                    placeholder="e.g. Mithila Islam"
+                    autocomplete="off"
+                    required
+                  />
+                </label>
+                <label class="field">
+                  <span>Navigator</span>
+                  <input
+                    id="navigator"
+                    name="navigator"
+                    type="text"
+                    maxlength="60"
+                    placeholder="e.g. Sajid Hossain"
+                    autocomplete="off"
+                    required
+                  />
+                </label>
+              </div>
+
+              <div class="field-grid field-grid--compact">
+                <label class="field">
+                  <span>Minutes</span>
+                  <input
+                    id="minutes"
+                    name="minutes"
+                    type="number"
+                    min="1"
+                    max="1440"
+                    step="1"
+                    placeholder="45"
+                    required
+                  />
+                </label>
+                <label class="field">
+                  <span>Date</span>
+                  <input id="date" name="date" type="date" required />
+                </label>
+              </div>
+
+              <label class="field">
+                <span>What did you work on?</span>
+                <textarea
+                  id="summary"
+                  name="summary"
+                  rows="3"
+                  maxlength="280"
+                  placeholder="One or two lines about what changed or what you decided."
+                  required
+                ></textarea>
+              </label>
+
+              <p class="form-error" id="formError" role="alert" hidden></p>
+
+              <div class="form-footer">
+                <p class="form-hint">Stored locally. No account, no sync, no fuss.</p>
+                <button class="primary-button" id="submitButton" type="submit">
+                  <span class="button-label">Add session</span>
+                  <span class="button-spinner" aria-hidden="true"></span>
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel log-panel" aria-labelledby="logTitle">
+            <div class="panel-heading panel-heading--stack">
+              <div>
+                <p class="section-label">History</p>
+                <h3 id="logTitle">Session log</h3>
+              </div>
+              <div class="filter-box">
+                <svg
+                  class="filter-icon"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                >
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <path d="m20 20-3.5-3.5"></path>
+                </svg>
+                <input
+                  id="filterInput"
+                  type="search"
+                  placeholder="Filter by person"
+                  aria-label="Filter sessions by person"
+                  autocomplete="off"
+                />
+                <button
+                  class="clear-filter"
+                  id="clearFilter"
+                  type="button"
+                  aria-label="Clear filter"
+                  hidden
+                >
+                  &times;
+                </button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table id="sessionTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Date</th>
+                    <th scope="col">Driver</th>
+                    <th scope="col">Navigator</th>
+                    <th scope="col" class="num">Min</th>
+                    <th scope="col">Summary</th>
+                  </tr>
+                </thead>
+                <tbody id="sessionRows"></tbody>
+              </table>
+
+              <div class="empty-state" id="emptyState" hidden>
+                <div class="empty-mark" aria-hidden="true">
+                  <span></span>
+                  <span></span>
+                </div>
+                <h4 id="emptyTitle">No sessions yet</h4>
+                <p id="emptyText">Log your first pairing session and it will show up here.</p>
+              </div>
+            </div>
+
+            <div class="log-footer">
+              <span id="logCount">0 sessions</span>
+              <span class="filter-note" id="filterNote" hidden></span>
+            </div>
+          </section>
+        </div>
+
+        <section class="panel report-panel" aria-labelledby="reportTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="section-label">Share the progress</p>
+              <h3 id="reportTitle">Markdown report</h3>
+            </div>
+            <div class="report-actions">
+              <button class="ghost-button" id="copyReport" type="button">Copy Markdown</button>
+              <button class="ghost-button" id="refreshReport" type="button">Refresh</button>
+            </div>
+          </div>
+          <pre class="report-preview" id="reportPreview" tabindex="0"># Pair programming report</pre>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>PairLog 0.1.0</span>
+        <span>Built by Sajid Hossain and Mithila Islam</span>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>
