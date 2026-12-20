@@ -1,0 +1,16 @@
+[package]
+name = "pairlog"
+version = "0.1.0"
+edition = "2021"
+description = "A small CLI and core library for logging pair-programming sessions"
+license = "MIT"
+repository = "https://github.com/sazid63/pairlog"
+authors = ["Sajid Hossain", "Mithila Islam"]
+
+[lib]
+name = "pairlog"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pairlog"
+path = "src/main.rs"
