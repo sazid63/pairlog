@@ -20,6 +20,7 @@ tauri = { version = "2", features = [] }
 pairlog = { path = ".." }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-window-state = "2"
 
 [dev-dependencies]
 # Already in the build through Tauri; tests use it to decode what the UI sends.
