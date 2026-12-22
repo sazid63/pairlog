@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, find_repeat, insert_session,
-    known_people, load_sessions_lenient, parse_duration, render_csv, render_json, render_report,
-    render_report_summary, update_session, Session, SessionFilter,
+    append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
+    insert_session, known_people, load_sessions_lenient, now_unix, parse_duration, read_timer,
+    render_csv, render_json, render_report, render_report_summary, start_timer, stop_timer,
+    update_session, Session, SessionFilter, Timer,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -184,6 +185,79 @@ fn edit_session(
     Ok(SessionView::new(number, updated))
 }
 
+/// A running timer as the UI shows it. The UI counts the seconds itself from
+/// `started_at`; the timer lives in a file next to the log, so one started
+/// with `pairlog start` shows up here too.
+#[derive(Debug, Serialize)]
+struct TimerView {
+    started_at: i64,
+    driver: String,
+    navigator: String,
+    summary: String,
+    tags: String,
+}
+
+impl From<Timer> for TimerView {
+    fn from(timer: Timer) -> Self {
+        Self {
+            started_at: timer.started_at,
+            driver: timer.driver,
+            navigator: timer.navigator,
+            summary: timer.summary,
+            tags: timer.tags,
+        }
+    }
+}
+
+#[tauri::command]
+fn timer_status(app: AppHandle) -> Result<Option<TimerView>, String> {
+    Ok(read_timer(&data_path(&app)?)?.map(TimerView::from))
+}
+
+#[tauri::command]
+fn timer_start(
+    app: AppHandle,
+    driver: String,
+    navigator: String,
+    summary: Option<String>,
+    tags: Option<String>,
+) -> Result<TimerView, String> {
+    let path = data_path(&app)?;
+    let timer = Timer {
+        started_at: now_unix(),
+        driver,
+        navigator,
+        summary: summary.unwrap_or_default(),
+        tags: tags.unwrap_or_default(),
+    };
+    start_timer(&path, &timer)?;
+    read_timer(&path)?
+        .map(TimerView::from)
+        .ok_or_else(|| "the timer didn't start".to_string())
+}
+
+/// Stop the timer and log the session. Empty `summary` or `tags` from the
+/// form mean "keep what the timer has".
+#[tauri::command]
+fn timer_stop(
+    app: AppHandle,
+    summary: Option<String>,
+    tags: Option<String>,
+) -> Result<SessionView, String> {
+    let path = data_path(&app)?;
+    let summary = normalize_pair(summary);
+    let tags = normalize_pair(tags);
+    let session = stop_timer(&path, now_unix(), summary.as_deref(), tags.as_deref())?;
+    let number = load_sessions_lenient(&path)?.0.len();
+    Ok(SessionView::new(number, session))
+}
+
+#[tauri::command]
+fn timer_discard(app: AppHandle) -> Result<(), String> {
+    discard_timer(&data_path(&app)?)?;
+    Ok(())
+}
+
 /// The report panel's text in the chosen format: `markdown`, `summary`
 /// (Markdown without the per-session table), `csv`, or `json`.
 #[tauri::command]
@@ -238,7 +312,11 @@ pub fn run() {
             edit_session,
             build_report,
             people,
-            data_file
+            data_file,
+            timer_status,
+            timer_start,
+            timer_stop,
+            timer_discard
         ])
         .run(tauri::generate_context!())
         .expect("error while running PairLog");
