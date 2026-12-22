@@ -27,6 +27,7 @@ COMMANDS:
     help      Show this help text
 
 OPTIONS:
+    Every option that takes a value also accepts --option=value.
     --file <path>        Data file to use (default: .pairlog/sessions.tsv, or $PAIRLOG_FILE)
     -h, --help           Show help
     -V, --version        Show version
@@ -97,14 +98,59 @@ fn main() -> ExitCode {
     }
 }
 
+/// Options that take a value, as `--name value` or `--name=value`.
+const VALUE_FLAGS: &[&str] = &[
+    "--file",
+    "--driver",
+    "--navigator",
+    "--minutes",
+    "--summary",
+    "--date",
+    "--tags",
+    "--pair",
+    "--since",
+    "--until",
+    "--tag",
+    "--format",
+    "--output",
+];
+
+/// Split `--name=value` into `--name` and `value` for options that take a
+/// value, and flag where `-h`/`--help` appears as an option rather than as some
+/// option's value (so `--summary --help` logs a summary instead of printing
+/// help). Values are never split, so `--summary "a=b"` stays intact.
+fn normalize_args(args: Vec<String>) -> (Vec<String>, bool) {
+    let mut normalized = Vec::with_capacity(args.len());
+    let mut wants_help = false;
+    let mut expecting_value = false;
+    for argument in args {
+        if expecting_value {
+            normalized.push(argument);
+            expecting_value = false;
+            continue;
+        }
+        if let Some((name, value)) = argument.split_once('=') {
+            if VALUE_FLAGS.contains(&name) {
+                normalized.push(name.to_string());
+                normalized.push(value.to_string());
+                continue;
+            }
+        }
+        if argument == "-h" || argument == "--help" {
+            wants_help = true;
+        }
+        expecting_value = VALUE_FLAGS.contains(&argument.as_str());
+        normalized.push(argument);
+    }
+    (normalized, wants_help)
+}
+
 fn run(args: Vec<String>) -> Result<String, CliError> {
     if args.is_empty() {
         return Err(CliError::Usage("missing command".to_string()));
     }
-    if args
-        .iter()
-        .any(|argument| argument == "-h" || argument == "--help")
-    {
+    let (args, wants_help) = normalize_args(args);
+    if wants_help {
         return Ok(USAGE.trim_end().to_string());
     }
     if args.len() == 1 && (args[0] == "-V" || args[0] == "--version") {
@@ -120,6 +166,13 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
                 .get(index + 1)
                 .ok_or_else(|| CliError::Usage("--file requires a path".to_string()))?;
             file = Some(PathBuf::from(value));
+            index += 2;
+        } else if VALUE_FLAGS.contains(&args[index].as_str()) {
+            // Keep another option's value with it, even if the value is "--file".
+            positional.push(args[index].clone());
+            if let Some(value) = args.get(index + 1) {
+                positional.push(value.clone());
+            }
             index += 2;
         } else {
             positional.push(args[index].clone());
@@ -549,4 +602,49 @@ fn take_option<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<
         .ok_or_else(|| CliError::Usage(format!("{flag} requires a value")))?;
     *index += 2;
     Ok(value.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_args;
+
+    fn normalize(args: &[&str]) -> (Vec<String>, bool) {
+        normalize_args(args.iter().map(|arg| arg.to_string()).collect())
+    }
+
+    #[test]
+    fn splits_known_options_written_with_equals() {
+        let (args, help) = normalize(&[
+            "add",
+            "--minutes=45",
+            "--summary=Fixed a=b bug",
+            "--file=x.tsv",
+        ]);
+        assert_eq!(
+            args,
+            [
+                "add",
+                "--minutes",
+                "45",
+                "--summary",
+                "Fixed a=b bug",
+                "--file",
+                "x.tsv"
+            ]
+        );
+        assert!(!help);
+    }
+
+    #[test]
+    fn leaves_values_and_unknown_options_alone() {
+        let (args, help) = normalize(&["add", "--summary", "--pair=x", "--weird=1"]);
+        assert_eq!(args, ["add", "--summary", "--pair=x", "--weird=1"]);
+        assert!(!help);
+        let (_, help) = normalize(&["add", "--summary", "--help"]);
+        assert!(!help);
+        let (_, help) = normalize(&["list", "--help"]);
+        assert!(help);
+        let (args, _) = normalize(&["add", "--summary="]);
+        assert_eq!(args, ["add", "--summary", ""]);
+    }
 }
