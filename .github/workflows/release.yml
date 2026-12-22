@@ -20,7 +20,7 @@ jobs:
     name: Check the tag matches the app version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compare tag with tauri.conf.json and Cargo.toml
         env:
           TAG: ${{ github.ref_name }}
@@ -56,7 +56,7 @@ jobs:
             args: ""
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
         with:
