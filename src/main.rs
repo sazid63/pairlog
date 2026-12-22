@@ -6,7 +6,7 @@ use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration,
     import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions,
     parse_sessions_csv, render_csv, render_json, render_list, render_report, render_stats,
-    today_local, update_session, Session, SessionFilter,
+    restore_backup, today_local, update_session, Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -24,6 +24,7 @@ COMMANDS:
     stats     Print the headline numbers: totals, streak, driving balance, pairs
     export    Print or save sessions as CSV or JSON
     import    Add sessions from a CSV file (skips ones already logged)
+    undo      Undo the last add, edit, delete, or import (run again to redo)
     init      Create the data file without adding a session
     help      Show this help text
 
@@ -53,6 +54,10 @@ EXPORT OPTIONS:
     --output <path>      Write to this file instead of printing (won't overwrite without --force)
     --force              Allow --output to replace an existing file
     Also takes --pair, --since, --until, and --tag.
+
+UNDO:
+    pairlog undo         Put back the log from before the last add, edit, delete, or import.
+                         Only one step is kept; running undo again redoes it.
 
 IMPORT:
     pairlog import <file.csv> [--dry-run]
@@ -202,8 +207,22 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "stats" => command_view(options, &path, View::Stats),
         "export" => command_export(options, &path),
         "import" => command_import(options, &path),
+        "undo" => command_undo(options, &path),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
+}
+
+fn command_undo(options: &[String], path: &Path) -> Result<String, CliError> {
+    if let Some(extra) = options.first() {
+        return Err(CliError::Usage(format!(
+            "unexpected argument for undo: {extra}"
+        )));
+    }
+    let (now, before) = restore_backup(path).map_err(CliError::Runtime)?;
+    Ok(format!(
+        "Undid the last change: the log now has {now} {} (it had {before}). Run `pairlog undo` again to redo it.",
+        plural(now)
+    ))
 }
 
 fn command_init(options: &[String], path: &Path) -> Result<String, CliError> {

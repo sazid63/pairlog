@@ -658,3 +658,49 @@ fn stats_prints_the_headline_numbers() {
     ]);
     assert!(String::from_utf8_lossy(&filtered.stdout).starts_with("1 session over 1 day"));
 }
+
+#[test]
+fn undo_reverses_the_last_change_and_redo_brings_it_back() {
+    let file = scratch_path("undo");
+    let file_arg = file.to_str().unwrap();
+    let add = |summary: &str| {
+        let output = run(&[
+            "--file",
+            file_arg,
+            "add",
+            "--driver",
+            "Sajid",
+            "--navigator",
+            "Mithila",
+            "--minutes",
+            "30",
+            "--summary",
+            summary,
+            "--date",
+            "2026-12-20",
+        ]);
+        assert!(output.status.success(), "{output:?}");
+    };
+
+    let nothing = run(&["--file", file_arg, "undo"]);
+    assert_eq!(nothing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&nothing.stderr).contains("nothing to undo"));
+
+    add("First");
+    add("Second");
+    let deleted = run(&["--file", file_arg, "delete", "1"]);
+    assert!(deleted.status.success());
+
+    let undo = run(&["--file", file_arg, "undo"]);
+    assert!(undo.status.success(), "{undo:?}");
+    assert!(String::from_utf8_lossy(&undo.stdout).contains("now has 2 sessions (it had 1)"));
+    let list = String::from_utf8_lossy(&run(&["--file", file_arg, "list"]).stdout).to_string();
+    assert!(list.contains("First") && list.contains("Second"), "{list}");
+
+    let redo = run(&["--file", file_arg, "undo"]);
+    assert!(String::from_utf8_lossy(&redo.stdout).contains("now has 1 session (it had 2)"));
+    let list = String::from_utf8_lossy(&run(&["--file", file_arg, "list"]).stdout).to_string();
+    assert!(!list.contains("First") && list.contains("Second"), "{list}");
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
