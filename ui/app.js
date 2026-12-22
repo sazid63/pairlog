@@ -377,11 +377,27 @@ function hideToast() {
 function showFormError(message) {
   elements.formError.textContent = message;
   elements.formError.hidden = false;
+  markMissingFields();
+}
+
+// Mark the empty required fields so screen readers say "invalid" on them
+// and the error text is read with each one.
+function markMissingFields() {
+  for (const field of [elements.driver, elements.navigator, elements.minutes, elements.date, elements.summary]) {
+    const missing = !field.value.trim();
+    field.setAttribute("aria-invalid", missing ? "true" : "false");
+    if (missing) field.setAttribute("aria-describedby", "formError");
+    else field.removeAttribute("aria-describedby");
+  }
 }
 
 function clearFormError() {
   elements.formError.textContent = "";
   elements.formError.hidden = true;
+  for (const field of [elements.driver, elements.navigator, elements.minutes, elements.date, elements.summary]) {
+    field.removeAttribute("aria-invalid");
+    field.removeAttribute("aria-describedby");
+  }
 }
 
 function setSubmitting(isSubmitting) {
@@ -475,7 +491,8 @@ function actionCell(session) {
   button.type = "button";
   button.className = "row-action row-delete";
   button.textContent = "Delete";
-  button.setAttribute("aria-label", `Delete session from ${session.date}: ${session.summary}`);
+  button.dataset.label = `Delete session from ${session.date}: ${session.summary}`;
+  button.setAttribute("aria-label", button.dataset.label);
   button.addEventListener("click", () => handleDelete(session, button));
   cell.append(button);
   return cell;
@@ -487,6 +504,7 @@ function resetPendingDelete() {
   const { button } = state.pendingDelete;
   button.classList.remove("is-confirming");
   button.textContent = "Delete";
+  button.setAttribute("aria-label", button.dataset.label);
   state.pendingDelete = null;
 }
 
@@ -497,6 +515,9 @@ async function handleDelete(session, button) {
     resetPendingDelete();
     button.classList.add("is-confirming");
     button.textContent = "Confirm";
+    // The visible text changed, so the spoken name has to change too, or a
+    // screen reader user never hears that the next press deletes.
+    button.setAttribute("aria-label", `Press again to delete the session from ${session.date}`);
     state.pendingDelete = {
       button,
       timer: window.setTimeout(resetPendingDelete, 4000),
