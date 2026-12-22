@@ -4,9 +4,9 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration,
-    import_sessions, init_file, load_sessions, load_sessions_lenient, parse_sessions_csv,
-    render_csv, render_json, render_list, render_report, render_stats, today_local, update_session,
-    Session, SessionFilter,
+    import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions,
+    parse_sessions_csv, render_csv, render_json, render_list, render_report, render_stats,
+    today_local, update_session, Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -546,14 +546,7 @@ fn command_import(options: &[String], path: &Path) -> Result<String, CliError> {
 
     if dry_run {
         let existing = load_sessions(path).map_err(CliError::Runtime)?;
-        let mut seen = existing;
-        let mut new = 0;
-        for session in incoming {
-            if !seen.contains(&session) {
-                seen.push(session);
-                new += 1;
-            }
-        }
+        let new = new_sessions(&existing, incoming).0.len();
         return Ok(format!(
             "Dry run: {found} {} in {}, {new} would be added, {} already logged. Nothing was changed.",
             plural(found),

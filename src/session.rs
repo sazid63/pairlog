@@ -13,7 +13,7 @@ pub const LEGACY_HEADER: &str = "date\tdriver\tnavigator\tminutes\tsummary";
 pub const MAX_TAGS: usize = 5;
 
 /// One completed pair-programming session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Session {
     pub date: String,
     pub driver: String,
