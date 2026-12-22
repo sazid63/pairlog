@@ -811,3 +811,39 @@ fn start_and_stop_log_a_session() {
     assert!(String::from_utf8_lossy(&discard.stdout).contains("No timer was running"));
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn list_json_keeps_log_numbers_through_filters() {
+    let file = scratch_path("list-json");
+    let file_arg = file.to_str().unwrap();
+    for (navigator, summary) in [("Mithila", "First"), ("Mina", "Second \"quoted\"")] {
+        let added = run(&[
+            "--file",
+            file_arg,
+            "add",
+            "--driver",
+            "Sajid",
+            "--navigator",
+            navigator,
+            "--minutes",
+            "30",
+            "--summary",
+            summary,
+            "--date",
+            "2026-12-20",
+        ]);
+        assert!(added.status.success(), "{added:?}");
+    }
+    let output = run(&["--file", file_arg, "list", "--json", "--pair", "mina"]);
+    assert!(output.status.success(), "{output:?}");
+    let json = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(json.starts_with("[\n  {\n    \"number\": 2,"), "{json}");
+    assert!(json.contains(r#""summary": "Second \"quoted\"""#), "{json}");
+    assert!(!json.contains("First"));
+
+    let empty = run(&["--file", file_arg, "list", "--json", "--pair", "nobody"]);
+    assert_eq!(String::from_utf8_lossy(&empty.stdout).trim(), "[]");
+    let stats = run(&["--file", file_arg, "stats", "--json"]);
+    assert_eq!(stats.status.code(), Some(2));
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

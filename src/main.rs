@@ -6,8 +6,8 @@ use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
     format_duration, import_sessions, init_file, load_sessions, load_sessions_lenient,
     new_sessions, now_unix, parse_duration, parse_sessions_csv, read_timer, render_csv,
-    render_json, render_list, render_report, render_stats, restore_backup, start_timer, stop_timer,
-    today_local, update_session, Session, SessionFilter, Timer,
+    render_json, render_json_numbered, render_list, render_report, render_stats, restore_backup,
+    start_timer, stop_timer, today_local, update_session, Session, SessionFilter, Timer,
 };
 
 const USAGE: &str = "\
@@ -80,6 +80,7 @@ LIST / REPORT / STATS OPTIONS:
     --since <YYYY-MM-DD> Only include sessions on or after this date
     --until <YYYY-MM-DD> Only include sessions on or before this date
     --tag <tag>          Only include sessions with this tag
+    --json               (list only) Print the rows as JSON, each with its \"number\" for edit/delete
 
 EXAMPLES:
     pairlog add --driver \"Mithila Islam\" --navigator \"Sajid Hossain\" --minutes 45 --summary \"Built the CLI\"
@@ -535,6 +536,7 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
     let mut since = None;
     let mut until = None;
     let mut tag = None;
+    let mut json = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
@@ -542,6 +544,10 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
             "--since" => since = Some(take_option(options, &mut index, "--since")?),
             "--until" => until = Some(take_option(options, &mut index, "--until")?),
             "--tag" => tag = Some(take_option(options, &mut index, "--tag")?),
+            "--json" if matches!(view, View::List) => {
+                json = true;
+                index += 1;
+            }
             other => {
                 return Err(CliError::Usage(format!(
                     "unknown option for list/report/stats: {other}"
@@ -555,6 +561,9 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
         .with_tag(tag);
     let sessions = load_readable(path)?;
     Ok(match view {
+        View::List if json => render_json_numbered(&filter_numbered(&sessions, &filter))
+            .trim_end()
+            .to_string(),
         View::List => render_list(&filter_numbered(&sessions, &filter)),
         View::Report => render_report(&filter_sessions(&sessions, &filter)),
         View::Stats => render_stats(&filter_sessions(&sessions, &filter)),
