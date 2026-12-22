@@ -2,6 +2,8 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod completions;
+
 use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
     format_duration, import_sessions, init_file, load_sessions, load_sessions_lenient,
@@ -30,6 +32,7 @@ COMMANDS:
     undo      Undo the last add, edit, delete, or import (run again to redo)
     init      Create the data file without adding a session
     help      Show this help, or `pairlog help <command>` for one command
+    completions  Print a tab-completion script for bash, zsh, or fish
 
 OPTIONS:
     Every option that takes a value also accepts --option=value.
@@ -213,6 +216,15 @@ pairlog init
 Create the data file with its header, without adding a session. Does
 nothing if the file already has data."
             .to_string(),
+        "completions" => "\
+pairlog completions <bash|zsh|fish>
+
+Print a script that makes Tab complete pairlog's commands and options.
+
+    bash:  eval \"$(pairlog completions bash)\"     (add it to ~/.bashrc)
+    zsh:   source <(pairlog completions zsh)       (add it to ~/.zshrc)
+    fish:  pairlog completions fish > ~/.config/fish/completions/pairlog.fish"
+            .to_string(),
         "help" => "\
 pairlog help [command]
 
@@ -375,6 +387,18 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "export" => command_export(options, &path),
         "import" => command_import(options, &path),
         "undo" => command_undo(options, &path),
+        "completions" => match options {
+            [shell] => completions::script(shell).ok_or_else(|| {
+                CliError::Usage(format!(
+                    "no completions for {shell:?}; pick one of: {}",
+                    completions::SHELLS.join(", ")
+                ))
+            }),
+            _ => Err(CliError::Usage(format!(
+                "completions needs one shell: {}",
+                completions::SHELLS.join(", ")
+            ))),
+        },
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
 }
