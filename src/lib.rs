@@ -11,6 +11,7 @@ mod render;
 mod session;
 mod stats;
 mod store;
+mod timer;
 
 pub use dates::*;
 pub use duration::*;
@@ -20,6 +21,7 @@ pub use render::*;
 pub use session::*;
 pub use stats::*;
 pub use store::*;
+pub use timer::*;
 
 #[cfg(test)]
 mod prop_tests;

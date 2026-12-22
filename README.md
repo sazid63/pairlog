@@ -9,6 +9,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 ## What it does
 
 - Add a session with driver, navigator, date, minutes, and a short summary.
+- Time a session as it happens: `pairlog start --driver ... --navigator ...`, then `pairlog stop --summary "..."` logs it with the real length.
 - Filter the session log by person and by date range.
 - Tag sessions (`bugfix`, `ui`, ...) and filter or total them by tag (`--tags bugfix,ui`, `--tag ui`).
 - Fix a typo or wrong time in a session (Edit in the app, or `pairlog edit <number> --minutes 50`).

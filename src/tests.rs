@@ -734,3 +734,62 @@ fn repeats_match_on_date_pair_length_and_summary() {
     assert_eq!(find_repeat(&log, &swapped_and_spaced), Some(2));
     assert_eq!(find_repeat(&log, &other_person), None);
 }
+
+#[test]
+fn timer_logs_the_real_length_and_then_goes_away() {
+    let path = scratch_file("timer");
+    let now = now_unix();
+    let timer = Timer {
+        started_at: now - 90 * 60 - 10,
+        driver: " Sajid ".to_string(),
+        navigator: "Mithila".to_string(),
+        summary: String::new(),
+        tags: "Timer, cli".to_string(),
+    };
+    start_timer(&path, &timer).unwrap();
+    assert!(start_timer(&path, &timer)
+        .unwrap_err()
+        .contains("already running"));
+    let saved = read_timer(&path).unwrap().unwrap();
+    assert_eq!(saved.driver, "Sajid");
+    assert_eq!(saved.tags, "cli,timer");
+
+    // No summary at start, so stop needs one.
+    assert!(stop_timer(&path, now, None, None)
+        .unwrap_err()
+        .contains("--summary"));
+    let session = stop_timer(&path, now, Some("Built the timer"), None).unwrap();
+    assert_eq!(session.minutes, 90);
+    assert_eq!(session.tags, vec!["cli", "timer"]);
+    assert_eq!(session.date, timer.local_start().0);
+    assert_eq!(load_sessions(&path).unwrap(), vec![session]);
+    assert_eq!(read_timer(&path).unwrap(), None);
+    assert!(stop_timer(&path, now, None, None)
+        .unwrap_err()
+        .contains("no timer is running"));
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn timer_checks_names_at_start_and_refuses_a_day_long_session() {
+    let path = scratch_file("timer-limits");
+    let mut timer = Timer {
+        started_at: now_unix(),
+        driver: "Sajid".to_string(),
+        navigator: "sajid".to_string(),
+        summary: String::new(),
+        tags: String::new(),
+    };
+    assert!(start_timer(&path, &timer)
+        .unwrap_err()
+        .contains("different people"));
+    timer.navigator = "Mithila".to_string();
+    timer.started_at -= 25 * 3600;
+    start_timer(&path, &timer).unwrap();
+    let error = stop_timer(&path, now_unix(), Some("Forgot to stop"), None).unwrap_err();
+    assert!(error.contains("over 24 hours"), "{error}");
+    assert!(discard_timer(&path).unwrap().is_some());
+    assert_eq!(discard_timer(&path).unwrap(), None);
+    assert!(load_sessions(&path).unwrap().is_empty());
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}

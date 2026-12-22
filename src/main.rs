@@ -3,10 +3,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, find_repeat, format_duration,
-    import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions, parse_duration,
-    parse_sessions_csv, render_csv, render_json, render_list, render_report, render_stats,
-    restore_backup, today_local, update_session, Session, SessionFilter,
+    append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
+    format_duration, import_sessions, init_file, load_sessions, load_sessions_lenient,
+    new_sessions, now_unix, parse_duration, parse_sessions_csv, read_timer, render_csv,
+    render_json, render_list, render_report, render_stats, restore_backup, start_timer, stop_timer,
+    today_local, update_session, Session, SessionFilter, Timer,
 };
 
 const USAGE: &str = "\
@@ -17,6 +18,8 @@ USAGE:
 
 COMMANDS:
     add       Log a completed pairing session
+    start     Start a timer for a session that's starting now
+    stop      Stop the timer and log the session with its real length
     list      Show logged sessions in a table, with their numbers
     edit      Change fields of a session by its number from `list`
     delete    Remove a session by its number from `list`
@@ -54,6 +57,14 @@ EXPORT OPTIONS:
     --output <path>      Write to this file instead of printing (won't overwrite without --force)
     --force              Allow --output to replace an existing file
     Also takes --pair, --since, --until, and --tag.
+
+TIMER:
+    pairlog start --driver <name> --navigator <name> [--summary ..] [--tags ..]
+                         Start timing a session (one at a time). Running `start` again shows it.
+    pairlog stop [--summary ..] [--tags ..]
+                         Log it, dated the day it started. --summary is needed if start had none.
+    pairlog stop --discard
+                         Throw the timer away without logging anything.
 
 UNDO:
     pairlog undo         Put back the log from before the last add, edit, delete, or import.
@@ -200,6 +211,8 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "help" => Ok(USAGE.trim_end().to_string()),
         "init" => command_init(options, &path),
         "add" => command_add(options, &path),
+        "start" => command_start(options, &path),
+        "stop" => command_stop(options, &path),
         "edit" => command_edit(options, &path),
         "delete" => command_delete(options, &path),
         "list" => command_view(options, &path, View::List),
@@ -210,6 +223,93 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "undo" => command_undo(options, &path),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
+}
+
+fn command_start(options: &[String], path: &Path) -> Result<String, CliError> {
+    let mut driver = None;
+    let mut navigator = None;
+    let mut summary = None;
+    let mut tags = None;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--driver" => driver = Some(take_option(options, &mut index, "--driver")?),
+            "--navigator" => navigator = Some(take_option(options, &mut index, "--navigator")?),
+            "--summary" => summary = Some(take_option(options, &mut index, "--summary")?),
+            "--tags" => tags = Some(take_option(options, &mut index, "--tags")?),
+            other => {
+                return Err(CliError::Usage(format!(
+                    "unknown option for start: {other}"
+                )))
+            }
+        }
+    }
+
+    let now = now_unix();
+    if driver.is_none() && navigator.is_none() {
+        if let Some(running) = read_timer(path).map_err(CliError::Runtime)? {
+            let (_, time) = running.local_start();
+            return Ok(format!(
+                "Timer running since {time} ({}) for {} (driver) + {} (navigator). Run `pairlog stop` when you're done.",
+                format_duration(running.elapsed_minutes(now).max(1) as u32),
+                running.driver,
+                running.navigator
+            ));
+        }
+    }
+    let timer = Timer {
+        started_at: now,
+        driver: driver
+            .ok_or_else(|| CliError::Usage("start requires --driver".to_string()))?
+            .to_string(),
+        navigator: navigator
+            .ok_or_else(|| CliError::Usage("start requires --navigator".to_string()))?
+            .to_string(),
+        summary: summary.unwrap_or("").to_string(),
+        tags: tags.unwrap_or("").to_string(),
+    };
+    start_timer(path, &timer).map_err(CliError::Runtime)?;
+    let (_, time) = timer.local_start();
+    Ok(format!(
+        "Timer started at {time} for {} (driver) + {} (navigator). Run `pairlog stop` when you're done.",
+        timer.driver.trim(),
+        timer.navigator.trim()
+    ))
+}
+
+fn command_stop(options: &[String], path: &Path) -> Result<String, CliError> {
+    let mut summary = None;
+    let mut tags = None;
+    let mut discard = false;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--summary" => summary = Some(take_option(options, &mut index, "--summary")?),
+            "--tags" => tags = Some(take_option(options, &mut index, "--tags")?),
+            "--discard" => {
+                discard = true;
+                index += 1;
+            }
+            other => return Err(CliError::Usage(format!("unknown option for stop: {other}"))),
+        }
+    }
+    if discard {
+        return match discard_timer(path).map_err(CliError::Runtime)? {
+            Some(timer) => Ok(format!(
+                "Discarded the timer for {} + {}. Nothing was logged.",
+                timer.driver, timer.navigator
+            )),
+            None => Ok("No timer was running.".to_string()),
+        };
+    }
+    let session = stop_timer(path, now_unix(), summary, tags).map_err(CliError::Runtime)?;
+    Ok(format!(
+        "Logged {} session on {}: {} (driver) + {} (navigator).",
+        format_duration(session.minutes),
+        session.date,
+        session.driver,
+        session.navigator
+    ))
 }
 
 fn command_undo(options: &[String], path: &Path) -> Result<String, CliError> {
