@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_by_person, filter_numbered, format_duration, init_file,
-    load_sessions, render_list, render_report, today_utc, Session,
+    load_sessions, render_list, render_report, today_utc, update_session, Session,
 };
 
 const USAGE: &str = "\
@@ -16,6 +16,7 @@ USAGE:
 COMMANDS:
     add       Log a completed pairing session
     list      Show logged sessions in a table, with their numbers
+    edit      Change fields of a session by its number from `list`
     delete    Remove a session by its number from `list`
     report    Print a Markdown summary report
     init      Create the data file without adding a session
@@ -33,6 +34,10 @@ ADD OPTIONS:
     --summary <text>     What the pair worked on (required)
     --date <YYYY-MM-DD>  Session date (default: today in UTC)
 
+EDIT OPTIONS:
+    pairlog edit <number> [--driver ..] [--navigator ..] [--minutes ..] [--summary ..] [--date ..]
+                         Only the options you pass are changed
+
 DELETE:
     pairlog delete <number>   Remove session <number> as shown by `list`
 
@@ -42,6 +47,7 @@ LIST / REPORT OPTIONS:
 EXAMPLES:
     pairlog add --driver \"Mithila Islam\" --navigator \"Sajid Hossain\" --minutes 45 --summary \"Built the CLI\"
     pairlog list --pair Mithila
+    pairlog edit 3 --minutes 50
     pairlog delete 3
     pairlog report --file examples/sessions.tsv
 ";
@@ -111,6 +117,7 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "help" => Ok(USAGE.trim_end().to_string()),
         "init" => command_init(options, &path),
         "add" => command_add(options, &path),
+        "edit" => command_edit(options, &path),
         "delete" => command_delete(options, &path),
         "list" => command_view(options, &path, false),
         "report" => command_view(options, &path, true),
@@ -177,6 +184,87 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
     ))
 }
 
+fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
+    let raw = options
+        .first()
+        .filter(|value| !value.starts_with("--"))
+        .ok_or_else(|| CliError::Usage("edit requires a session number".to_string()))?;
+    let number = parse_number(raw)?;
+
+    let mut driver = None;
+    let mut navigator = None;
+    let mut minutes_raw = None;
+    let mut summary = None;
+    let mut date = None;
+    let rest = &options[1..];
+    let mut index = 0;
+    while index < rest.len() {
+        match rest[index].as_str() {
+            "--driver" => driver = Some(take_option(rest, &mut index, "--driver")?),
+            "--navigator" => navigator = Some(take_option(rest, &mut index, "--navigator")?),
+            "--minutes" => minutes_raw = Some(take_option(rest, &mut index, "--minutes")?),
+            "--summary" => summary = Some(take_option(rest, &mut index, "--summary")?),
+            "--date" => date = Some(take_option(rest, &mut index, "--date")?),
+            other => return Err(CliError::Usage(format!("unknown option for edit: {other}"))),
+        }
+    }
+    if driver.is_none()
+        && navigator.is_none()
+        && minutes_raw.is_none()
+        && summary.is_none()
+        && date.is_none()
+    {
+        return Err(CliError::Usage(
+            "edit needs at least one of --driver, --navigator, --minutes, --summary, --date"
+                .to_string(),
+        ));
+    }
+
+    let sessions = load_sessions(path).map_err(CliError::Runtime)?;
+    let current = sessions
+        .get(number.wrapping_sub(1))
+        .ok_or_else(|| {
+            CliError::Runtime(format!(
+                "there is no session #{number}; the log has {} sessions",
+                sessions.len()
+            ))
+        })?
+        .clone();
+    let minutes = match minutes_raw {
+        Some(raw) => raw.parse::<u32>().map_err(|_| {
+            CliError::Usage(format!(
+                "--minutes must be a number between 1 and 1440, got {raw:?}"
+            ))
+        })?,
+        None => current.minutes,
+    };
+    let updated = Session::new(
+        date.unwrap_or(&current.date),
+        driver.unwrap_or(&current.driver),
+        navigator.unwrap_or(&current.navigator),
+        minutes,
+        summary.unwrap_or(&current.summary),
+    )
+    .map_err(CliError::Usage)?;
+    update_session(path, number, Some(&current), updated.clone()).map_err(CliError::Runtime)?;
+
+    Ok(format!(
+        "Updated session #{number}: {} on {}, {} (driver) + {} (navigator).",
+        format_duration(updated.minutes),
+        updated.date,
+        updated.driver,
+        updated.navigator
+    ))
+}
+
+fn parse_number(raw: &str) -> Result<usize, CliError> {
+    raw.parse::<usize>().map_err(|_| {
+        CliError::Usage(format!(
+            "session number must be a positive whole number, got {raw:?}"
+        ))
+    })
+}
+
 fn command_delete(options: &[String], path: &Path) -> Result<String, CliError> {
     let raw = match options {
         [number] => number,
@@ -191,11 +279,7 @@ fn command_delete(options: &[String], path: &Path) -> Result<String, CliError> {
             )))
         }
     };
-    let number = raw.parse::<usize>().map_err(|_| {
-        CliError::Usage(format!(
-            "session number must be a positive whole number, got {raw:?}"
-        ))
-    })?;
+    let number = parse_number(raw)?;
     let removed = delete_session(path, number, None).map_err(CliError::Runtime)?;
     Ok(format!(
         "Deleted session #{number}: {} on {}, {} (driver) + {} (navigator).",

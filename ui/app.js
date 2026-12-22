@@ -15,6 +15,9 @@ const elements = {
   formError: document.getElementById("formError"),
   submitButton: document.getElementById("submitButton"),
   exampleButton: document.getElementById("exampleButton"),
+  cancelEdit: document.getElementById("cancelEdit"),
+  formLabel: document.getElementById("formLabel"),
+  formTitle: document.getElementById("formTitle"),
   filterInput: document.getElementById("filterInput"),
   clearFilter: document.getElementById("clearFilter"),
   sessionTable: document.getElementById("sessionTable"),
@@ -36,6 +39,7 @@ const state = {
   toastTimer: null,
   filterTimer: null,
   pendingDelete: null,
+  editing: null,
 };
 
 function localToday() {
@@ -88,9 +92,51 @@ function clearFormError() {
 function setSubmitting(isSubmitting) {
   elements.submitButton.disabled = isSubmitting;
   elements.submitButton.classList.toggle("is-loading", isSubmitting);
-  elements.submitButton.querySelector(".button-label").textContent = isSubmitting
-    ? "Adding..."
-    : "Add session";
+  const label = elements.submitButton.querySelector(".button-label");
+  if (state.editing) {
+    label.textContent = isSubmitting ? "Saving..." : "Save changes";
+  } else {
+    label.textContent = isSubmitting ? "Adding..." : "Add session";
+  }
+}
+
+function startEdit(session) {
+  state.editing = session;
+  elements.driver.value = session.driver;
+  elements.navigator.value = session.navigator;
+  elements.minutes.value = String(session.minutes);
+  elements.date.value = session.date;
+  elements.summary.value = session.summary;
+  elements.formLabel.textContent = `Editing session #${session.number}`;
+  elements.formTitle.textContent = "Edit a session";
+  elements.exampleButton.hidden = true;
+  elements.cancelEdit.hidden = false;
+  clearFormError();
+  setSubmitting(false);
+  elements.summary.focus();
+}
+
+function stopEdit() {
+  state.editing = null;
+  elements.formLabel.textContent = "New entry";
+  elements.formTitle.textContent = "Log a session";
+  elements.exampleButton.hidden = false;
+  elements.cancelEdit.hidden = true;
+  elements.summary.value = "";
+  elements.minutes.value = "";
+  elements.date.value = localToday();
+  clearFormError();
+  setSubmitting(false);
+}
+
+function sessionFields(session) {
+  return {
+    date: session.date,
+    driver: session.driver,
+    navigator: session.navigator,
+    minutes: session.minutes,
+    summary: session.summary,
+  };
 }
 
 function initials(name) {
@@ -119,9 +165,17 @@ function personCell(name, className) {
 function actionCell(session) {
   const cell = document.createElement("td");
   cell.className = "action-cell";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "row-action";
+  edit.textContent = "Edit";
+  edit.setAttribute("aria-label", `Edit session from ${session.date}: ${session.summary}`);
+  edit.addEventListener("click", () => startEdit(session));
+  cell.append(edit);
+
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "row-delete";
+  button.className = "row-action row-delete";
   button.textContent = "Delete";
   button.setAttribute("aria-label", `Delete session from ${session.date}: ${session.summary}`);
   button.addEventListener("click", () => handleDelete(session, button));
@@ -163,6 +217,7 @@ async function handleDelete(session, button) {
       minutes: session.minutes,
       summary: session.summary,
     });
+    if (state.editing && state.editing.number === session.number) stopEdit();
     await loadData();
     showToast("Session deleted.");
   } catch (error) {
@@ -284,6 +339,18 @@ async function handleSubmit(event) {
 
   setSubmitting(true);
   try {
+    if (state.editing) {
+      await invoke("edit_session", {
+        number: state.editing.number,
+        original: sessionFields(state.editing),
+        updated: payload,
+      });
+      stopEdit();
+      await loadData();
+      showToast("Session updated.");
+      return;
+    }
+
     const saved = await invoke("add_session", payload);
 
     // If an active filter would hide the new session, clear it so the user sees the entry.
@@ -386,6 +453,7 @@ async function init() {
 
   elements.sessionForm.addEventListener("submit", handleSubmit);
   elements.exampleButton.addEventListener("click", fillExample);
+  elements.cancelEdit.addEventListener("click", stopEdit);
   elements.filterInput.addEventListener("input", handleFilterInput);
   elements.clearFilter.addEventListener("click", clearFilter);
   elements.copyReport.addEventListener("click", copyReport);

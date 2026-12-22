@@ -440,17 +440,7 @@ pub fn delete_session(
     expected: Option<&Session>,
 ) -> Result<Session, String> {
     let mut sessions = load_sessions(path)?;
-    if number == 0 || number > sessions.len() {
-        return Err(format!(
-            "there is no session #{number}; the log has {} {}",
-            sessions.len(),
-            if sessions.len() == 1 {
-                "session"
-            } else {
-                "sessions"
-            }
-        ));
-    }
+    check_number(number, sessions.len())?;
     if let Some(expected) = expected {
         if &sessions[number - 1] != expected {
             return Err("the log changed since it was loaded; refresh and try again".to_string());
@@ -459,6 +449,38 @@ pub fn delete_session(
     let removed = sessions.remove(number - 1);
     save_sessions(path, &sessions)?;
     Ok(removed)
+}
+
+/// Replace the session at 1-based `number` with `updated` and return the old one.
+///
+/// `expected` works as in [`delete_session`]: when given, the row on disk must
+/// still match it, so an edit made from a stale view is refused.
+pub fn update_session(
+    path: &Path,
+    number: usize,
+    expected: Option<&Session>,
+    updated: Session,
+) -> Result<Session, String> {
+    let mut sessions = load_sessions(path)?;
+    check_number(number, sessions.len())?;
+    if let Some(expected) = expected {
+        if &sessions[number - 1] != expected {
+            return Err("the log changed since it was loaded; refresh and try again".to_string());
+        }
+    }
+    let previous = std::mem::replace(&mut sessions[number - 1], updated);
+    save_sessions(path, &sessions)?;
+    Ok(previous)
+}
+
+fn check_number(number: usize, count: usize) -> Result<(), String> {
+    if number == 0 || number > count {
+        return Err(format!(
+            "there is no session #{number}; the log has {count} {}",
+            if count == 1 { "session" } else { "sessions" }
+        ));
+    }
+    Ok(())
 }
 
 /// Create an empty data file with its header. Returns `false` if a non-empty file already exists.
@@ -665,6 +687,25 @@ mod tests {
         assert_eq!(delete_session(&path, 2, None).unwrap(), second);
         assert_eq!(load_sessions(&path).unwrap(), vec![first, third]);
         assert!(!path.with_file_name("sessions.tsv.tmp").exists());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn update_replaces_one_row_and_guards_stale_views() {
+        let path = scratch_file("update");
+        let first = Session::new("2026-12-19", "A", "B", 30, "First").unwrap();
+        let typo = Session::new("2026-12-20", "C", "D", 40, "Secnod").unwrap();
+        let fixed = Session::new("2026-12-20", "C", "D", 45, "Second").unwrap();
+        save_sessions(&path, &[first.clone(), typo.clone()]).unwrap();
+
+        assert!(update_session(&path, 3, None, fixed.clone()).is_err());
+        assert!(update_session(&path, 2, Some(&first), fixed.clone()).is_err());
+        assert_eq!(
+            update_session(&path, 2, Some(&typo), fixed.clone()).unwrap(),
+            typo
+        );
+        assert_eq!(load_sessions(&path).unwrap(), vec![first, fixed]);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
