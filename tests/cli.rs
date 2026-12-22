@@ -772,3 +772,42 @@ fn minutes_accept_hours_and_minutes() {
     assert!(String::from_utf8_lossy(&bad.stderr).contains("1h30m"));
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn start_and_stop_log_a_session() {
+    let file = scratch_path("start-stop");
+    let file_arg = file.to_str().unwrap();
+    let started = run(&[
+        "--file",
+        file_arg,
+        "start",
+        "--driver",
+        "Sajid",
+        "--navigator",
+        "Mithila",
+    ]);
+    assert!(started.status.success(), "{started:?}");
+    assert!(String::from_utf8_lossy(&started.stdout).contains("Timer started at"));
+
+    let status = run(&["--file", file_arg, "start"]);
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Timer running since"));
+
+    let no_summary = run(&["--file", file_arg, "stop"]);
+    assert_eq!(no_summary.status.code(), Some(1));
+
+    let stopped = run(&[
+        "--file",
+        file_arg,
+        "stop",
+        "--summary",
+        "Paired on the timer",
+    ]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    assert!(String::from_utf8_lossy(&stopped.stdout).contains("Logged 1m session"));
+
+    let list = String::from_utf8_lossy(&run(&["--file", file_arg, "list"]).stdout).to_string();
+    assert!(list.contains("Paired on the timer"), "{list}");
+    let discard = run(&["--file", file_arg, "stop", "--discard"]);
+    assert!(String::from_utf8_lossy(&discard.stdout).contains("No timer was running"));
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
