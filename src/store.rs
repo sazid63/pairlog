@@ -43,9 +43,10 @@ impl LogLock {
                 }
                 Err(fs::TryLockError::WouldBlock) => {
                     return Err(format!(
-                    "another PairLog window or command is still changing {}; try again in a moment",
-                    path.display()
-                ))
+                        "{} is being changed by another PairLog window or command; \
+                         try again in a moment",
+                        path.display()
+                    ));
                 }
                 Err(fs::TryLockError::Error(error)) => {
                     return Err(format!("failed to lock {}: {error}", lock_path.display()))
