@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, find_repeat, format_duration,
-    import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions,
+    import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions, parse_duration,
     parse_sessions_csv, render_csv, render_json, render_list, render_report, render_stats,
     restore_backup, today_local, update_session, Session, SessionFilter,
 };
@@ -37,7 +37,7 @@ OPTIONS:
 ADD OPTIONS:
     --driver <name>      Person at the keyboard (required)
     --navigator <name>   Person reviewing and guiding (required)
-    --minutes <number>   Session length in minutes, 1-1440 (required)
+    --minutes <length>   Session length: 45, 45m, 1h30m, 1.5h, or 1:30, up to 24h (required)
     --summary <text>     What the pair worked on (required)
     --tags <a,b>         Optional comma-separated tags, e.g. \"bugfix,ui\" (up to 5)
     --date <YYYY-MM-DD>  Session date, or `today` / `yesterday` (default: today, local time)
@@ -267,11 +267,8 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
         minutes_raw.ok_or_else(|| CliError::Usage("add requires --minutes".to_string()))?;
     let summary = summary.ok_or_else(|| CliError::Usage("add requires --summary".to_string()))?;
 
-    let minutes = minutes_raw.parse::<u32>().map_err(|_| {
-        CliError::Usage(format!(
-            "--minutes must be a number between 1 and 1440, got {minutes_raw:?}"
-        ))
-    })?;
+    let minutes = parse_duration(minutes_raw)
+        .map_err(|error| CliError::Usage(format!("--minutes: {error}")))?;
     let date = resolve_date(date);
     let session = Session::new(&date, driver, navigator, minutes, summary)
         .and_then(|session| session.with_tags(tags.unwrap_or("")))
@@ -348,11 +345,9 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
         })?
         .clone();
     let minutes = match minutes_raw {
-        Some(raw) => raw.parse::<u32>().map_err(|_| {
-            CliError::Usage(format!(
-                "--minutes must be a number between 1 and 1440, got {raw:?}"
-            ))
-        })?,
+        Some(raw) => {
+            parse_duration(raw).map_err(|error| CliError::Usage(format!("--minutes: {error}")))?
+        }
         None => current.minutes,
     };
     let date = date.map(|value| resolve_date(Some(value)));

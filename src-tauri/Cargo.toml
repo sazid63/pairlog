@@ -18,3 +18,7 @@ tauri-build = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 tauri = { version = "2", features = [] }
 pairlog = { path = ".." }
+
+[dev-dependencies]
+# Already in the build through Tauri; tests use it to decode what the UI sends.
+serde_json = "1"

@@ -4,6 +4,7 @@
 //! The CLI (`src/main.rs`) and the Tauri desktop app (`src-tauri`) both use it.
 
 mod dates;
+mod duration;
 mod export;
 mod filter;
 mod render;
@@ -12,6 +13,7 @@ mod stats;
 mod store;
 
 pub use dates::*;
+pub use duration::*;
 pub use export::*;
 pub use filter::*;
 pub use render::*;

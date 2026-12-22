@@ -488,7 +488,8 @@ async function handleSubmit(event) {
     date: elements.date.value,
     driver: elements.driver.value.trim(),
     navigator: elements.navigator.value.trim(),
-    minutes: Number(elements.minutes.value),
+    // Sent as typed; Rust reads 45, 1h30m, 1.5h, or 1:30.
+    minutes: elements.minutes.value.trim(),
     summary: elements.summary.value.trim(),
     tags: elements.tags.value.trim(),
   };
@@ -498,9 +499,9 @@ async function handleSubmit(event) {
     !payload.driver ||
     !payload.navigator ||
     !payload.summary ||
-    !Number.isInteger(payload.minutes)
+    !payload.minutes
   ) {
-    showFormError("Fill in both people, the date, minutes, and a short summary before adding.");
+    showFormError("Fill in both people, the date, the length, and a short summary before adding.");
     return;
   }
 

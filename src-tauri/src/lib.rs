@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, find_repeat, insert_session,
-    known_people, load_sessions_lenient, render_csv, render_json, render_report, update_session,
-    Session, SessionFilter,
+    known_people, load_sessions_lenient, parse_duration, render_csv, render_json, render_report,
+    update_session, Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -49,11 +49,29 @@ struct SessionInput {
     date: String,
     driver: String,
     navigator: String,
-    minutes: u32,
+    minutes: MinutesInput,
     summary: String,
     /// Comma-separated, as typed in the form. Missing means no tags.
     #[serde(default)]
     tags: Option<String>,
+}
+
+/// The form sends the length as typed (`1h30m`); rows already in the table
+/// send their stored number of minutes.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum MinutesInput {
+    Number(u32),
+    Text(String),
+}
+
+impl MinutesInput {
+    fn minutes(&self) -> Result<u32, String> {
+        match self {
+            Self::Number(minutes) => Ok(*minutes),
+            Self::Text(text) => parse_duration(text),
+        }
+    }
 }
 
 impl SessionInput {
@@ -62,7 +80,7 @@ impl SessionInput {
             &self.date,
             &self.driver,
             &self.navigator,
-            self.minutes,
+            self.minutes.minutes()?,
             &self.summary,
         )?
         .with_tags(self.tags.as_deref().unwrap_or(""))
@@ -226,7 +244,28 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::normalize_pair;
+    use super::{normalize_pair, SessionInput};
+
+    #[test]
+    fn the_form_can_send_a_typed_length_or_a_number() {
+        let typed: SessionInput = serde_json::from_str(
+            r#"{"date":"2026-12-22","driver":"Sajid","navigator":"Mithila","minutes":"1h30m","summary":"Timer"}"#,
+        )
+        .unwrap();
+        assert_eq!(typed.into_session().unwrap().minutes, 90);
+
+        let stored: SessionInput = serde_json::from_str(
+            r#"{"date":"2026-12-22","driver":"Sajid","navigator":"Mithila","minutes":45,"summary":"Timer"}"#,
+        )
+        .unwrap();
+        assert_eq!(stored.into_session().unwrap().minutes, 45);
+
+        let bad: SessionInput = serde_json::from_str(
+            r#"{"date":"2026-12-22","driver":"Sajid","navigator":"Mithila","minutes":"soon","summary":"Timer"}"#,
+        )
+        .unwrap();
+        assert!(bad.into_session().unwrap_err().contains("1h30m"));
+    }
 
     #[test]
     fn empty_filters_become_none() {
