@@ -289,6 +289,39 @@ pub fn filter_numbered(sessions: &[Session], filter: &SessionFilter) -> Vec<(usi
         .collect()
 }
 
+/// Everyone who appears in `sessions`, most frequent first, then by name.
+///
+/// Names are matched case-insensitively and keep their most common spelling,
+/// so the desktop form can suggest them without offering "sajid" and "Sajid".
+pub fn known_people(sessions: &[Session]) -> Vec<String> {
+    let mut counts: BTreeMap<String, (usize, BTreeMap<String, usize>)> = BTreeMap::new();
+    for session in sessions {
+        for name in [&session.driver, &session.navigator] {
+            let entry = counts.entry(name.to_lowercase()).or_default();
+            entry.0 += 1;
+            *entry.1.entry(name.clone()).or_default() += 1;
+        }
+    }
+    let mut people: Vec<(usize, String)> = counts
+        .into_values()
+        .map(|(total, spellings)| {
+            let spelling = spellings
+                .into_iter()
+                .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(&left.0)))
+                .map(|(spelling, _)| spelling)
+                .unwrap_or_default();
+            (total, spelling)
+        })
+        .collect();
+    people.sort_by(|left, right| {
+        right
+            .0
+            .cmp(&left.0)
+            .then_with(|| left.1.to_lowercase().cmp(&right.1.to_lowercase()))
+    });
+    people.into_iter().map(|(_, name)| name).collect()
+}
+
 /// Compute totals across a set of sessions.
 pub fn summarize(sessions: &[Session]) -> Stats {
     let total_minutes = sessions.iter().map(|session| session.minutes).sum();
@@ -1002,6 +1035,21 @@ mod tests {
         assert!(report.contains("## Driving balance"));
         assert!(report.contains("| Mithila | 1h 10m | 30m | 70% |"));
         assert!(report.contains("| Sajid | 30m | 1h | 33% |"));
+    }
+
+    #[test]
+    fn known_people_are_deduplicated_and_ordered_by_use() {
+        let sessions = vec![
+            Session::new("2026-12-19", "Mithila Islam", "Sajid Hossain", 30, "One").unwrap(),
+            Session::new("2026-12-20", "sajid hossain", "Mithila Islam", 30, "Two").unwrap(),
+            Session::new("2026-12-21", "Sajid Hossain", "Rafi", 30, "Three").unwrap(),
+            Session::new("2026-12-21", "Ana", "Mithila Islam", 30, "Four").unwrap(),
+        ];
+        assert_eq!(
+            known_people(&sessions),
+            vec!["Mithila Islam", "Sajid Hossain", "Ana", "Rafi"]
+        );
+        assert!(known_people(&[]).is_empty());
     }
 
     #[test]

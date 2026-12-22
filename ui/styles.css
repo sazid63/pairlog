@@ -1013,3 +1013,20 @@ tbody tr:hover .row-action,
 .toast-action:hover {
   background: rgba(255, 255, 255, 0.1);
 }
+
+.swap-button {
+  display: block;
+  margin: -4px 0 12px auto;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.swap-button:hover {
+  color: var(--accent-strong);
+  text-decoration: underline;
+}

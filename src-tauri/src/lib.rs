@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, insert_session,
+    append_session, delete_session, filter_numbered, filter_sessions, insert_session, known_people,
     load_sessions_lenient, render_csv, render_json, render_report, update_session, Session,
     SessionFilter,
 };
@@ -184,6 +184,14 @@ fn build_report(
     Ok(render(&filter_sessions(&sessions, &filter)))
 }
 
+/// Names already in the log, for the form's suggestions.
+#[tauri::command]
+fn people(app: AppHandle) -> Result<Vec<String>, String> {
+    let path = data_path(&app)?;
+    let (sessions, _problems) = load_sessions_lenient(&path)?;
+    Ok(known_people(&sessions))
+}
+
 #[tauri::command]
 fn data_file(app: AppHandle) -> Result<String, String> {
     Ok(data_path(&app)?.display().to_string())
@@ -198,6 +206,7 @@ pub fn run() {
             restore_session,
             edit_session,
             build_report,
+            people,
             data_file
         ])
         .run(tauri::generate_context!())

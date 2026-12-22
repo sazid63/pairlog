@@ -9,6 +9,8 @@ const elements = {
   sessionForm: document.getElementById("sessionForm"),
   driver: document.getElementById("driver"),
   navigator: document.getElementById("navigator"),
+  peopleList: document.getElementById("peopleList"),
+  swapPeople: document.getElementById("swapPeople"),
   minutes: document.getElementById("minutes"),
   date: document.getElementById("date"),
   summary: document.getElementById("summary"),
@@ -390,6 +392,28 @@ function renderProblems(problems) {
   elements.logWarning.hidden = false;
 }
 
+// Fill the driver/navigator suggestions with names already in the log.
+async function refreshPeople() {
+  try {
+    const names = await invoke("people");
+    elements.peopleList.replaceChildren(
+      ...names.map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        return option;
+      }),
+    );
+  } catch {
+    // Suggestions are a convenience; the form works without them.
+  }
+}
+
+function swapPeople() {
+  const driver = elements.driver.value;
+  elements.driver.value = elements.navigator.value;
+  elements.navigator.value = driver;
+}
+
 async function loadData() {
   const query = {
     pair: state.filter.trim() || null,
@@ -404,6 +428,7 @@ async function loadData() {
     const sessions = log.sessions;
     state.sessions = sessions;
     renderProblems(log.problems);
+    refreshPeople();
     renderStats(sessions);
     renderTable(sessions);
     renderReport(report);
@@ -597,6 +622,7 @@ async function init() {
 
   elements.sessionForm.addEventListener("submit", handleSubmit);
   elements.exampleButton.addEventListener("click", fillExample);
+  elements.swapPeople.addEventListener("click", swapPeople);
   elements.cancelEdit.addEventListener("click", stopEdit);
   elements.filterInput.addEventListener("input", handleFilterInput);
   elements.clearFilter.addEventListener("click", clearFilter);
