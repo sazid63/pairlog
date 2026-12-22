@@ -1,4 +1,5 @@
 const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 
 const elements = {
   dataPath: document.getElementById("dataPath"),
@@ -68,6 +69,8 @@ const state = {
   editing: null,
   timer: null,
   timerTick: null,
+  // What Rust was last told about unsaved work in the form.
+  unsaved: false,
   // Table order: null keeps the log's own order, otherwise { key, dir }.
   sort: null,
 };
@@ -166,6 +169,41 @@ function showLongMessage(message) {
       }),
   );
   elements.logWarning.hidden = false;
+}
+
+// Unsaved form: a length or summary typed but not saved, or an edit in
+// progress. The names alone don't count, since they stay filled in after
+// every save. Rust checks this when the window is closed.
+function formHasUnsavedWork() {
+  const editing = state.editing;
+  if (editing) {
+    return (
+      elements.driver.value.trim() !== editing.driver ||
+      elements.navigator.value.trim() !== editing.navigator ||
+      elements.minutes.value.trim() !== String(editing.minutes) ||
+      elements.date.value !== editing.date ||
+      elements.summary.value.trim() !== editing.summary ||
+      elements.tags.value.trim() !== (editing.tags || []).join(", ")
+    );
+  }
+  return Boolean(elements.summary.value.trim() || elements.minutes.value.trim());
+}
+
+function syncUnsaved() {
+  const unsaved = formHasUnsavedWork();
+  if (unsaved === state.unsaved) return;
+  state.unsaved = unsaved;
+  invoke("set_unsaved", { unsaved }).catch(() => {
+    // If this fails the window just closes without asking, as before.
+  });
+}
+
+function handleCloseBlocked() {
+  const what = state.editing ? "changes that aren't saved" : "a session that isn't saved";
+  showToast(`The form has ${what}. Save it, or close anyway?`, {
+    label: "Close anyway",
+    run: () => invoke("close_anyway").catch((error) => showToast(`Could not close: ${error}`)),
+  });
 }
 
 // Weekly chart: one bar per week, built as SVG nodes (no innerHTML, so it
@@ -329,6 +367,7 @@ async function stopTimer() {
     renderTimer();
     elements.summary.value = "";
     elements.minutes.value = "";
+    syncUnsaved();
     await loadData();
     showToast(`Logged a ${formatDuration(saved.minutes)} session.`);
   } catch (error) {
@@ -440,6 +479,7 @@ function stopEdit() {
   elements.date.value = localToday();
   clearFormError();
   setSubmitting(false);
+  syncUnsaved();
 }
 
 function sessionFields(session) {
@@ -882,6 +922,7 @@ async function handleSubmit(event) {
     showFormError(String(error));
   } finally {
     setSubmitting(false);
+    syncUnsaved();
   }
 }
 
@@ -894,6 +935,7 @@ function fillExample() {
   clearFormError();
   elements.summary.focus();
   showToast("Example filled in. Edit anything before saving.");
+  syncUnsaved();
 }
 
 function handleFilterInput() {
@@ -1089,7 +1131,12 @@ async function init() {
       .querySelector(".sort-button")
       .addEventListener("click", () => cycleSort(header.dataset.sort));
   }
-  elements.importCsv.addEventListener("click", importCsv);
+  elements.sessionForm.addEventListener("input", syncUnsaved);
+  listen("close-blocked", handleCloseBlocked);
+  // Saving, clearing, or cancelling an edit changes the form from code,
+  // which fires no input event, so check again after every click too.
+  document.addEventListener("click", () => window.setTimeout(syncUnsaved, 0));
+    elements.importCsv.addEventListener("click", importCsv);
   elements.showDataFile.addEventListener("click", async () => {
     try {
       await invoke("show_data_file");

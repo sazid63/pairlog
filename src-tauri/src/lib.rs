@@ -8,7 +8,9 @@ use pairlog::{
     update_session, Session, SessionFilter, Timer,
 };
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -484,8 +486,38 @@ fn show_data_file(app: AppHandle) -> Result<(), String> {
         .map_err(|error| format!("couldn't open the folder: {error}"))
 }
 
+/// Whether the form holds a session that hasn't been saved. The page keeps
+/// this up to date; closing the window checks it.
+#[derive(Default)]
+struct UnsavedForm(AtomicBool);
+
+#[tauri::command]
+fn set_unsaved(unsaved: bool, form: State<'_, UnsavedForm>) {
+    form.0.store(unsaved, Ordering::Relaxed);
+}
+
+/// Close the window even though the form isn't saved. The page calls this
+/// only after the user picks "Close anyway".
+#[tauri::command]
+fn close_anyway(window: tauri::Window, form: State<'_, UnsavedForm>) -> Result<(), String> {
+    form.0.store(false, Ordering::Relaxed);
+    window.destroy().map_err(|error| error.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
+        .manage(UnsavedForm::default())
+        // Closing with an unsaved session in the form asks first, in the page,
+        // instead of losing what was typed.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let unsaved = window.state::<UnsavedForm>().0.load(Ordering::Relaxed);
+                if unsaved {
+                    api.prevent_close();
+                    let _ = window.emit("close-blocked", ());
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // Reopen at the size and place it was closed at. Only size, position,
@@ -510,6 +542,8 @@ pub fn run() {
             people,
             data_file,
             show_data_file,
+            set_unsaved,
+            close_anyway,
             weekly_chart,
             import_csv,
             save_report,
