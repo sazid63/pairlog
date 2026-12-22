@@ -5,7 +5,7 @@ description = "PairLog desktop app: a tiny pair-programming session logger"
 authors = ["Sajid Hossain", "Mithila Islam"]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/sazid63/pairing-journal"
+repository = "https://github.com/sazid63/pairlog"
 
 [lib]
 name = "pairlog_app_lib"

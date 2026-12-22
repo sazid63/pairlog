@@ -348,3 +348,69 @@ fn export_prints_or_saves_csv_and_json() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+/// Add a session with `extra` date arguments under the time zone `tz` and
+/// return the date that was stored.
+#[cfg(unix)]
+fn logged_date(name: &str, tz: &str, extra: &[&str]) -> String {
+    let file = scratch_path(name);
+    let file_arg = file.to_str().unwrap();
+    let mut args = vec![
+        "add",
+        "--file",
+        file_arg,
+        "--driver",
+        "Mithila Islam",
+        "--navigator",
+        "Sajid Hossain",
+        "--minutes",
+        "30",
+        "--summary",
+        "Checked the default date",
+    ];
+    args.extend_from_slice(extra);
+    let added = Command::new(binary())
+        .args(&args)
+        .env("TZ", tz)
+        .output()
+        .unwrap();
+    assert!(added.status.success(), "{added:?}");
+    let export = run(&["export", "--file", file_arg, "--format", "csv"]);
+    let stdout = String::from_utf8_lossy(&export.stdout).to_string();
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+    stdout.lines().nth(1).unwrap()[..10].to_string()
+}
+
+#[cfg(unix)]
+fn system_date(tz: &str, offset: &str) -> String {
+    let output = Command::new("date")
+        .args(["-d", offset, "+%Y-%m-%d"])
+        .env("TZ", tz)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn default_date_follows_the_local_time_zone() {
+    // UTC+14 and UTC-12 are a day apart for most of the day, so at least one
+    // of them disagrees with UTC whenever this runs.
+    for tz in ["Pacific/Kiritimati", "Etc/GMT+12", "Asia/Dhaka"] {
+        assert_eq!(
+            logged_date("tz-default", tz, &[]),
+            system_date(tz, "now"),
+            "{tz}"
+        );
+        assert_eq!(
+            logged_date("tz-today", tz, &["--date", "today"]),
+            system_date(tz, "now"),
+            "{tz}"
+        );
+        assert_eq!(
+            logged_date("tz-yesterday", tz, &["--date", "yesterday"]),
+            system_date(tz, "yesterday"),
+            "{tz}"
+        );
+    }
+}

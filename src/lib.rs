@@ -753,6 +753,27 @@ fn ensure_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Today's date in the computer's local time zone as `YYYY-MM-DD`.
+///
+/// This is the default for new sessions, so a session logged at 2 AM in
+/// Dhaka (UTC+6) is dated today, not yesterday as it would be in UTC.
+pub fn today_local() -> String {
+    chrono::Local::now()
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+/// Yesterday's date in the computer's local time zone as `YYYY-MM-DD`.
+pub fn yesterday_local() -> String {
+    let today = chrono::Local::now().date_naive();
+    today
+        .pred_opt()
+        .unwrap_or(today)
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
 /// Today's date in UTC as `YYYY-MM-DD`.
 pub fn today_utc() -> String {
     let seconds = SystemTime::now()
