@@ -623,7 +623,12 @@ function clearDates() {
   loadData();
 }
 
-const FORMAT_NAMES = { markdown: "Markdown report", csv: "CSV", json: "JSON" };
+const FORMAT_NAMES = {
+  markdown: "Markdown report",
+  summary: "Summary report",
+  csv: "CSV",
+  json: "JSON",
+};
 
 function handleFormatChange(event) {
   state.reportFormat = event.target.value;

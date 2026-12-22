@@ -9,8 +9,9 @@ use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
     format_duration, import_sessions, init_file, load_sessions, load_sessions_lenient,
     new_sessions, now_unix, parse_duration, parse_sessions_csv, read_timer, render_csv,
-    render_json, render_json_numbered, render_list, render_report, render_stats, restore_backup,
-    start_timer, stop_timer, today_local, update_session, Session, SessionFilter, Timer,
+    render_json, render_json_numbered, render_list, render_report, render_report_summary,
+    render_stats, restore_backup, start_timer, stop_timer, today_local, update_session, Session,
+    SessionFilter, Timer,
 };
 
 const USAGE: &str = "\
@@ -84,6 +85,7 @@ LIST / REPORT / STATS OPTIONS:
     --since <YYYY-MM-DD> Only include sessions on or after this date
     --until <YYYY-MM-DD> Only include sessions on or before this date
     --tag <tag>          Only include sessions with this tag
+    --summary-only       (report only) Leave out the table of every session
     --json               (list only) Print the rows as JSON, each with its \"number\" for edit/delete
 
 EXAMPLES:
@@ -171,12 +173,13 @@ brings it back."
             .to_string(),
         "report" => format!(
             "\
-pairlog report [filters]
+pairlog report [filters] [--summary-only]
 
 Print a Markdown report: totals, pairs, driving balance, tags, weekly
 totals, and every session oldest first.
 
-{FILTER_OPTIONS}"
+{FILTER_OPTIONS}
+    --summary-only       Leave out the table of every session; keep the totals"
         ),
         "stats" => format!(
             "\
@@ -718,6 +721,7 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
     let mut until = None;
     let mut tag = None;
     let mut json = false;
+    let mut summary_only = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
@@ -727,6 +731,10 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
             "--tag" => tag = Some(take_option(options, &mut index, "--tag")?),
             "--json" if matches!(view, View::List) => {
                 json = true;
+                index += 1;
+            }
+            "--summary-only" if matches!(view, View::Report) => {
+                summary_only = true;
                 index += 1;
             }
             other => {
@@ -750,6 +758,7 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
             color::stdout_enabled(),
         ),
         // Markdown is often piped into a file, so it never gets color.
+        View::Report if summary_only => render_report_summary(&filter_sessions(&sessions, &filter)),
         View::Report => render_report(&filter_sessions(&sessions, &filter)),
         View::Stats => color::stats(
             &render_stats(&filter_sessions(&sessions, &filter)),

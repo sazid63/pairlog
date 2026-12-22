@@ -793,3 +793,28 @@ fn timer_checks_names_at_start_and_refuses_a_day_long_session() {
     assert!(load_sessions(&path).unwrap().is_empty());
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn summary_report_drops_only_the_session_table() {
+    let sessions = vec![
+        Session::new("2026-12-19", "A", "B", 30, "First").unwrap(),
+        Session::new("2026-12-20", "B", "A", 40, "Second")
+            .unwrap()
+            .with_tags("ui")
+            .unwrap(),
+    ];
+    let full = render_report(&sessions);
+    let summary = render_report_summary(&sessions);
+    assert!(full.contains("## Sessions") && full.contains("Second"));
+    assert!(!summary.contains("## Sessions") && !summary.contains("Second"));
+    for section in [
+        "- Total time: 1h 10m",
+        "## Pairs",
+        "## Driving balance",
+        "## Tags",
+    ] {
+        assert!(summary.contains(section), "{section}");
+    }
+    assert!(full.starts_with(&summary));
+    assert_eq!(render_report_summary(&[]), render_report(&[]));
+}

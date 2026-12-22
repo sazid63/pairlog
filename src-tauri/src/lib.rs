@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, find_repeat, insert_session,
     known_people, load_sessions_lenient, parse_duration, render_csv, render_json, render_report,
-    update_session, Session, SessionFilter,
+    render_report_summary, update_session, Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -184,7 +184,8 @@ fn edit_session(
     Ok(SessionView::new(number, updated))
 }
 
-/// The report panel's text in the chosen format: `markdown`, `csv`, or `json`.
+/// The report panel's text in the chosen format: `markdown`, `summary`
+/// (Markdown without the per-session table), `csv`, or `json`.
 #[tauri::command]
 fn build_report(
     app: AppHandle,
@@ -196,6 +197,7 @@ fn build_report(
 ) -> Result<String, String> {
     let render: fn(&[Session]) -> String = match format.as_deref().unwrap_or("markdown") {
         "markdown" => render_report,
+        "summary" => render_report_summary,
         "csv" => render_csv,
         "json" => render_json,
         other => return Err(format!("unknown report format: {other}")),
