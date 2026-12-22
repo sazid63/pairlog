@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, insert_session, known_people,
-    load_sessions_lenient, render_csv, render_json, render_report, update_session, Session,
-    SessionFilter,
+    append_session, delete_session, filter_numbered, filter_sessions, find_repeat, insert_session,
+    known_people, load_sessions_lenient, render_csv, render_json, render_report, update_session,
+    Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -109,13 +109,27 @@ fn list_sessions(
     })
 }
 
+/// What the UI gets back after adding a session.
+#[derive(Debug, Serialize)]
+struct Added {
+    session: SessionView,
+    /// The number of an earlier session this one looks like a repeat of, so
+    /// the UI can offer to take the new one back out.
+    repeat_of: Option<usize>,
+}
+
 #[tauri::command]
-fn add_session(app: AppHandle, session: SessionInput) -> Result<SessionView, String> {
+fn add_session(app: AppHandle, session: SessionInput) -> Result<Added, String> {
     let session = session.into_session()?;
     let path = data_path(&app)?;
+    let (logged, _) = load_sessions_lenient(&path)?;
+    let repeat_of = find_repeat(&logged, &session);
     append_session(&path, &session)?;
     let number = load_sessions_lenient(&path)?.0.len();
-    Ok(SessionView::new(number, session))
+    Ok(Added {
+        session: SessionView::new(number, session),
+        repeat_of,
+    })
 }
 
 /// Delete one row. The UI sends the row's fields too, so a log that changed on

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, format_duration,
+    append_session, delete_session, filter_numbered, filter_sessions, find_repeat, format_duration,
     import_sessions, init_file, load_sessions, load_sessions_lenient, new_sessions,
     parse_sessions_csv, render_csv, render_json, render_list, render_report, render_stats,
     restore_backup, today_local, update_session, Session, SessionFilter,
@@ -276,15 +276,26 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
     let session = Session::new(&date, driver, navigator, minutes, summary)
         .and_then(|session| session.with_tags(tags.unwrap_or("")))
         .map_err(CliError::Usage)?;
+    // Checked before adding, so the new row can't match itself. A log with
+    // broken rows still gets the check on the rows that do parse.
+    let repeat_of = load_sessions_lenient(path)
+        .ok()
+        .and_then(|(sessions, _)| find_repeat(&sessions, &session));
     append_session(path, &session).map_err(CliError::Runtime)?;
 
-    Ok(format!(
+    let mut message = format!(
         "Logged {} session on {}: {} (driver) + {} (navigator).",
         format_duration(session.minutes),
         session.date,
         session.driver,
         session.navigator
-    ))
+    );
+    if let Some(number) = repeat_of {
+        message.push_str(&format!(
+            "\nNote: this looks like a repeat of session #{number} (same date, pair, length, and summary). If it was a mistake, run `pairlog undo`."
+        ));
+    }
+    Ok(message)
 }
 
 fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {

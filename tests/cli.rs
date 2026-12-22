@@ -704,3 +704,36 @@ fn undo_reverses_the_last_change_and_redo_brings_it_back() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn adding_the_same_session_twice_prints_a_note() {
+    let file = scratch_path("repeat");
+    let file_arg = file.to_str().unwrap();
+    let add = || {
+        run(&[
+            "--file",
+            file_arg,
+            "add",
+            "--driver",
+            "Sajid",
+            "--navigator",
+            "Mithila",
+            "--minutes",
+            "30",
+            "--summary",
+            "Wrote the parser",
+            "--date",
+            "2026-12-20",
+        ])
+    };
+    let first = add();
+    assert!(!String::from_utf8_lossy(&first.stdout).contains("repeat"));
+    let second = add();
+    assert!(second.status.success());
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(
+        stdout.contains("looks like a repeat of session #1") && stdout.contains("pairlog undo"),
+        "{stdout}"
+    );
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

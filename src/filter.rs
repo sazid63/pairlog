@@ -92,3 +92,13 @@ pub fn filter_numbered(sessions: &[Session], filter: &SessionFilter) -> Vec<(usi
         .map(|(index, session)| (index + 1, session.clone()))
         .collect()
 }
+
+/// The 1-based number (as shown by `list`) of the first logged session that
+/// `candidate` looks like a repeat of, if any. See
+/// [`Session::looks_like_repeat_of`].
+pub fn find_repeat(sessions: &[Session], candidate: &Session) -> Option<usize> {
+    sessions
+        .iter()
+        .position(|logged| candidate.looks_like_repeat_of(logged))
+        .map(|index| index + 1)
+}
