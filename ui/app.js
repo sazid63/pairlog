@@ -43,6 +43,8 @@ const elements = {
   logWarning: document.getElementById("logWarning"),
   logWarningTitle: document.getElementById("logWarningTitle"),
   logWarningList: document.getElementById("logWarningList"),
+  weeklyChart: document.getElementById("weeklyChart"),
+  chartTotal: document.getElementById("chartTotal"),
   timerBar: document.getElementById("timerBar"),
   timerText: document.getElementById("timerText"),
   startTimer: document.getElementById("startTimer"),
@@ -108,6 +110,88 @@ async function removeRepeat(saved) {
   } catch (error) {
     showToast(`Could not remove it: ${error}`);
   }
+}
+
+// Weekly chart: one bar per week, built as SVG nodes (no innerHTML, so it
+// works under the app's strict content security policy).
+const SVG_NS = "http://www.w3.org/2000/svg";
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function svg(name, attributes = {}) {
+  const node = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+  return node;
+}
+
+function shortDate(isoDate) {
+  const [, month, day] = isoDate.split("-").map(Number);
+  return `${MONTHS[month - 1]} ${day}`;
+}
+
+function renderChart(weeks) {
+  const width = 720;
+  const height = 150;
+  const top = 18;
+  const bottom = 24;
+  const gap = 10;
+  const barWidth = (width - gap * (weeks.length - 1)) / Math.max(weeks.length, 1);
+  const most = Math.max(...weeks.map((week) => week.minutes), 0);
+  const total = weeks.reduce((sum, week) => sum + week.minutes, 0);
+  const active = weeks.filter((week) => week.sessions > 0).length;
+
+  elements.chartTotal.textContent =
+    total > 0 ? `${formatDuration(total)} over ${active} of ${weeks.length} weeks` : "";
+
+  const chart = svg("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    role: "img",
+    "aria-label":
+      total > 0
+        ? `Weekly pairing time for the last ${weeks.length} weeks, ${formatDuration(total)} in total. ` +
+          weeks
+            .filter((week) => week.sessions > 0)
+            .map((week) => `Week of ${shortDate(week.week_of)}: ${formatDuration(week.minutes)}`)
+            .join(". ")
+        : `No sessions in the last ${weeks.length} weeks`,
+  });
+  chart.append(svg("line", { x1: 0, x2: width, y1: height - bottom, y2: height - bottom, class: "chart-axis" }));
+
+  weeks.forEach((week, index) => {
+    const x = index * (barWidth + gap);
+    const room = height - top - bottom;
+    const barHeight = most > 0 ? Math.max((week.minutes / most) * room, week.minutes > 0 ? 3 : 0) : 0;
+    const group = svg("g", { class: week.sessions > 0 ? "chart-week" : "chart-week is-empty" });
+    const title = svg("title");
+    title.textContent = `Week of ${shortDate(week.week_of)}: ${
+      week.sessions === 0
+        ? "no sessions"
+        : `${week.sessions} ${week.sessions === 1 ? "session" : "sessions"}, ${formatDuration(week.minutes)}`
+    }`;
+    group.append(title);
+    group.append(
+      svg("rect", {
+        x,
+        y: height - bottom - barHeight,
+        width: barWidth,
+        height: barHeight,
+        rx: 4,
+        class: "chart-bar",
+      }),
+    );
+    if (week.minutes > 0 && week.minutes === most) {
+      const label = svg("text", { x: x + barWidth / 2, y: height - bottom - barHeight - 5, class: "chart-value" });
+      label.textContent = formatDuration(week.minutes);
+      group.append(label);
+    }
+    // Label every other week so the dates don't crowd.
+    if ((weeks.length - 1 - index) % 2 === 0) {
+      const label = svg("text", { x: x + barWidth / 2, y: height - 6, class: "chart-label" });
+      label.textContent = shortDate(week.week_of);
+      group.append(label);
+    }
+    chart.append(group);
+  });
+  elements.weeklyChart.replaceChildren(chart);
 }
 
 // Timer: the running timer lives next to the log, so one started with
@@ -616,9 +700,10 @@ async function loadData() {
     tag: state.tag || null,
   };
   try {
-    const [log, report] = await Promise.all([
+    const [log, report, weeks] = await Promise.all([
       invoke("list_sessions", query),
       invoke("build_report", { ...query, format: state.reportFormat }),
+      invoke("weekly_chart", query),
     ]);
     const sessions = log.sessions;
     state.sessions = sessions;
@@ -626,6 +711,7 @@ async function loadData() {
     refreshPeople();
     renderStats(sessions);
     renderTable(sessions);
+    renderChart(weeks);
     renderReport(report);
   } catch (error) {
     showToast(`Could not load sessions: ${error}`);

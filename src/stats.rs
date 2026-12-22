@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::dates::{days_from_civil, week_start};
+use crate::dates::{civil_from_days, days_from_civil, week_start};
 use crate::session::Session;
 
 /// Aggregate numbers for a slice of sessions.
@@ -211,6 +211,39 @@ pub fn weekly_totals(sessions: &[Session]) -> Vec<WeekTotal> {
             week_of,
             sessions,
             minutes,
+        })
+        .collect()
+}
+
+/// The `count` weeks ending with the week that contains `last_day`, oldest
+/// first, including weeks with no sessions (as zeros). Sessions outside that
+/// window are left out. This is what a chart of recent weeks needs, where an
+/// empty week should show as a gap rather than disappear.
+pub fn recent_weeks(sessions: &[Session], last_day: &str, count: usize) -> Vec<WeekTotal> {
+    let last_monday = week_start(last_day);
+    let monday_days = |monday: &str| {
+        days_from_civil(
+            monday[0..4].parse().unwrap_or(1970),
+            monday[5..7].parse().unwrap_or(1),
+            monday[8..10].parse().unwrap_or(1),
+        )
+    };
+    let last = monday_days(&last_monday);
+    let totals = weekly_totals(sessions);
+    (0..count as i64)
+        .rev()
+        .map(|weeks_back| {
+            let (year, month, day) = civil_from_days(last - weeks_back * 7);
+            let week_of = format!("{year:04}-{month:02}-{day:02}");
+            totals
+                .iter()
+                .find(|week| week.week_of == week_of)
+                .cloned()
+                .unwrap_or(WeekTotal {
+                    week_of,
+                    sessions: 0,
+                    minutes: 0,
+                })
         })
         .collect()
 }

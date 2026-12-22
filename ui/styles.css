@@ -334,6 +334,49 @@ textarea:focus-visible,
   outline-offset: 2px;
 }
 
+/* Weekly chart */
+.chart-panel {
+  margin-bottom: 18px;
+}
+
+.chart-total {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart-axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-bar {
+  fill: var(--accent);
+  transition: fill 160ms ease;
+}
+
+.chart-week:hover .chart-bar {
+  fill: var(--accent-strong);
+}
+
+.chart-label,
+.chart-value {
+  fill: var(--muted);
+  font-size: 11px;
+  text-anchor: middle;
+}
+
+.chart-value {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
 /* Timer */
 .timer-bar {
   display: flex;
