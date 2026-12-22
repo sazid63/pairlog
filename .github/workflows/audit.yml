@@ -1,0 +1,33 @@
+name: Dependency audit
+
+# Checks Cargo.lock against the RustSec advisory database: on any change to
+# the dependency files, every Monday (new advisories appear even when our
+# lock file doesn't change), and on demand.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml, Cargo.lock, src-tauri/Cargo.toml, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.toml, Cargo.lock, src-tauri/Cargo.toml, .github/workflows/audit.yml]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit
+        # Known vulnerabilities fail the job. Warnings (an unmaintained or
+        # yanked crate) are printed but don't fail it, so they get looked at
+        # without blocking every PR.
+        run: cargo audit

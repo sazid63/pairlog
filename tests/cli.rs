@@ -381,14 +381,29 @@ fn logged_date(name: &str, tz: &str, extra: &[&str]) -> String {
     stdout.lines().nth(1).unwrap()[..10].to_string()
 }
 
+/// Ask the system `date` command for today (`now`) or `yesterday` in `tz`.
+///
+/// GNU date (Linux) takes `-d yesterday`. BSD date (macOS) doesn't, so if
+/// that fails this falls back to its `-v-1d` form.
 #[cfg(unix)]
 fn system_date(tz: &str, offset: &str) -> String {
-    let output = Command::new("date")
-        .args(["-d", offset, "+%Y-%m-%d"])
-        .env("TZ", tz)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_string()
+    let run_date = |args: &[&str]| {
+        Command::new("date")
+            .args(args)
+            .env("TZ", tz)
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    };
+    let bsd_args: &[&str] = match offset {
+        "now" => &["+%Y-%m-%d"],
+        "yesterday" => &["-v-1d", "+%Y-%m-%d"],
+        other => panic!("system_date has no BSD form for {other:?}"),
+    };
+    run_date(&["-d", offset, "+%Y-%m-%d"])
+        .or_else(|| run_date(bsd_args))
+        .expect("the date command should print a date")
 }
 
 #[cfg(unix)]

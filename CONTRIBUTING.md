@@ -16,7 +16,7 @@ The desktop checks need Tauri's system libraries. On Ubuntu:
 sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
 ```
 
-CI runs the CLI checks on Linux and Windows and the desktop checks on Linux.
+CI runs the CLI checks on Linux, Windows, and macOS and the desktop checks on Linux. A separate workflow runs `cargo audit` when the dependency files change and every Monday; to run it yourself, `cargo install cargo-audit --locked` then `cargo audit`.
 
 ## Randomized tests
 
