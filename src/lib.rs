@@ -20,4 +20,6 @@ pub use stats::*;
 pub use store::*;
 
 #[cfg(test)]
+mod prop_tests;
+#[cfg(test)]
 mod tests;

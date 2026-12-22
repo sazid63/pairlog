@@ -8,7 +8,8 @@ use crate::session::Session;
 ///
 /// Text cells that start with `=`, `+`, `-`, `@`, or a tab are prefixed with a
 /// single quote so spreadsheet apps show them as text instead of running them
-/// as formulas.
+/// as formulas. A cell that already starts with a quote gets one more, so
+/// importing the file gives back the original text.
 pub fn render_csv(sessions: &[Session]) -> String {
     let mut output = String::from("date,driver,navigator,minutes,summary,tags\r\n");
     for session in sessions {
@@ -79,11 +80,16 @@ fn parse_csv(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
     Ok(rows)
 }
 
+/// Characters that make a spreadsheet treat a cell as a formula. The quote is
+/// here too: it is the guard itself, so a value that already starts with one
+/// gets a second quote, or the import would strip the user's own quote.
+const GUARDED_STARTS: [char; 6] = ['=', '+', '-', '@', '\t', '\''];
+
 /// Undo the formula guard that [`render_csv`] adds, so an export imports back
 /// to exactly what was exported.
 fn unguard_csv_cell(value: &str) -> &str {
     match value.strip_prefix('\'') {
-        Some(rest) if rest.starts_with(['=', '+', '-', '@', '\t']) => rest,
+        Some(rest) if rest.starts_with(GUARDED_STARTS) => rest,
         _ => value,
     }
 }
@@ -150,7 +156,7 @@ pub fn parse_sessions_csv(text: &str) -> Result<Vec<Session>, String> {
 }
 
 fn csv_cell(value: &str) -> String {
-    let guarded = if value.starts_with(['=', '+', '-', '@', '\t']) {
+    let guarded = if value.starts_with(GUARDED_STARTS) {
         format!("'{value}")
     } else {
         value.to_string()

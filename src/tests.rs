@@ -629,3 +629,12 @@ fn converts_days_since_epoch_to_dates() {
     assert_eq!(civil_from_days(0), (1970, 1, 1));
     assert_eq!(civil_from_days(20_000), (2024, 10, 4));
 }
+
+#[test]
+fn csv_keeps_a_leading_quote_through_export_and_import() {
+    let session = Session::new("2026-12-01", "'=Sajid", "Mithila", 30, "'quoted note")
+        .expect("valid session");
+    let csv = render_csv(std::slice::from_ref(&session));
+    assert!(csv.contains(",''=Sajid,"), "{csv}");
+    assert_eq!(parse_sessions_csv(&csv), Ok(vec![session]));
+}

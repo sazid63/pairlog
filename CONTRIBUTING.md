@@ -18,6 +18,16 @@ sudo apt-get install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2
 
 CI runs the CLI checks on Linux and Windows and the desktop checks on Linux.
 
+## Randomized tests
+
+`src/prop_tests.rs` throws generated input at the TSV and CSV parsers and checks that a session survives a round trip through each format. They use a fixed seed, so a normal `cargo test` is repeatable. To search harder before a release, pick a new seed and more cases:
+
+```sh
+PAIRLOG_FUZZ_SEED=12345 PAIRLOG_FUZZ_CASES=200000 cargo test --lib prop_
+```
+
+If one fails, the message names the seed and the case, so you can run it again with the same seed.
+
 When a change is made together, credit both people in the commit message after a blank line:
 
 ```text
