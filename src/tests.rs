@@ -638,3 +638,17 @@ fn csv_keeps_a_leading_quote_through_export_and_import() {
     assert!(csv.contains(",''=Sajid,"), "{csv}");
     assert_eq!(parse_sessions_csv(&csv), Ok(vec![session]));
 }
+
+#[test]
+fn new_sessions_keeps_order_and_skips_repeats() {
+    let make = |summary: &str| {
+        Session::new("2026-12-01", "Sajid", "Mithila", 30, summary).expect("valid session")
+    };
+    let existing = vec![make("old")];
+    let (fresh, skipped) = new_sessions(
+        &existing,
+        vec![make("b"), make("old"), make("a"), make("b")],
+    );
+    assert_eq!(fresh, vec![make("b"), make("a")]);
+    assert_eq!(skipped, 2);
+}

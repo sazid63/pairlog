@@ -1,27 +1,42 @@
 //! Reading and writing the TSV log file. Every full rewrite goes through `save_sessions`, which writes a temp file and renames it.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::Path;
 
 use crate::session::{Session, HEADER, LEGACY_HEADER};
 
-/// Add `incoming` to the log, skipping sessions already in it (exact matches,
-/// including ones repeated within `incoming`). Returns how many were added and
-/// how many were skipped. The log is written once, atomically.
-pub fn import_sessions(path: &Path, incoming: Vec<Session>) -> Result<(usize, usize), String> {
-    let mut sessions = load_sessions(path)?;
-    let mut added = 0;
+/// Split `incoming` into the sessions that aren't in `existing` yet and a
+/// count of the ones that are. Exact matches count as duplicates, including a
+/// session repeated within `incoming`. Order is kept.
+///
+/// Uses a hash set, so importing a big file into a big log stays fast (each
+/// check is constant time instead of a scan of the whole log).
+pub fn new_sessions(existing: &[Session], incoming: Vec<Session>) -> (Vec<Session>, usize) {
+    let mut seen: HashSet<Session> = existing.iter().cloned().collect();
+    let mut fresh = Vec::new();
     let mut skipped = 0;
     for session in incoming {
-        if sessions.contains(&session) {
+        if seen.contains(&session) {
             skipped += 1;
         } else {
-            sessions.push(session);
-            added += 1;
+            seen.insert(session.clone());
+            fresh.push(session);
         }
     }
+    (fresh, skipped)
+}
+
+/// Add `incoming` to the log, skipping sessions already in it (see
+/// [`new_sessions`]). Returns how many were added and how many were skipped.
+/// The log is written once, atomically.
+pub fn import_sessions(path: &Path, incoming: Vec<Session>) -> Result<(usize, usize), String> {
+    let mut sessions = load_sessions(path)?;
+    let (fresh, skipped) = new_sessions(&sessions, incoming);
+    let added = fresh.len();
     if added > 0 {
+        sessions.extend(fresh);
         save_sessions(path, &sessions)?;
     }
     Ok((added, skipped))
