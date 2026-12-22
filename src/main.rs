@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pairlog::{
-    append_session, delete_session, filter_by_person, filter_numbered, format_duration, init_file,
-    load_sessions, render_list, render_report, today_utc, update_session, Session,
+    append_session, delete_session, filter_numbered, filter_sessions, format_duration, init_file,
+    load_sessions, render_list, render_report, today_utc, update_session, Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -43,6 +43,8 @@ DELETE:
 
 LIST / REPORT OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
+    --since <YYYY-MM-DD> Only include sessions on or after this date
+    --until <YYYY-MM-DD> Only include sessions on or before this date
 
 EXAMPLES:
     pairlog add --driver \"Mithila Islam\" --navigator \"Sajid Hossain\" --minutes 45 --summary \"Built the CLI\"
@@ -50,6 +52,7 @@ EXAMPLES:
     pairlog edit 3 --minutes 50
     pairlog delete 3
     pairlog report --file examples/sessions.tsv
+    pairlog report --since 2026-12-01 --until 2026-12-31
 ";
 
 enum CliError {
@@ -292,10 +295,14 @@ fn command_delete(options: &[String], path: &Path) -> Result<String, CliError> {
 
 fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<String, CliError> {
     let mut pair = None;
+    let mut since = None;
+    let mut until = None;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
             "--pair" => pair = Some(take_option(options, &mut index, "--pair")?),
+            "--since" => since = Some(take_option(options, &mut index, "--since")?),
+            "--until" => until = Some(take_option(options, &mut index, "--until")?),
             other => {
                 return Err(CliError::Usage(format!(
                     "unknown option for list/report: {other}"
@@ -304,11 +311,12 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
         }
     }
 
+    let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
     let sessions = load_sessions(path).map_err(CliError::Runtime)?;
     if as_report {
-        Ok(render_report(&filter_by_person(&sessions, pair)))
+        Ok(render_report(&filter_sessions(&sessions, &filter)))
     } else {
-        Ok(render_list(&filter_numbered(&sessions, pair)))
+        Ok(render_list(&filter_numbered(&sessions, &filter)))
     }
 }
 
