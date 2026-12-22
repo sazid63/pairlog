@@ -6,7 +6,14 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Header written to new PairLog TSV files.
-pub const HEADER: &str = "date\tdriver\tnavigator\tminutes\tsummary";
+pub const HEADER: &str = "date\tdriver\tnavigator\tminutes\tsummary\ttags";
+
+/// Header used before tags were added. Files with it still load, and rows
+/// without a tags column are read as having no tags.
+pub const LEGACY_HEADER: &str = "date\tdriver\tnavigator\tminutes\tsummary";
+
+/// Most tags one session can carry.
+pub const MAX_TAGS: usize = 5;
 
 /// One completed pair-programming session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +23,8 @@ pub struct Session {
     pub navigator: String,
     pub minutes: u32,
     pub summary: String,
+    /// Short lowercase labels such as `bugfix` or `pairlog-ui`, sorted.
+    pub tags: Vec<String>,
 }
 
 /// Aggregate numbers for a slice of sessions.
@@ -85,15 +94,34 @@ impl Session {
             navigator,
             minutes,
             summary,
+            tags: Vec::new(),
         })
     }
 
+    /// Replace this session's tags with the comma-separated list in `raw`.
+    ///
+    /// Tags are trimmed, lowercased, de-duplicated, and sorted. Each one is 1
+    /// to 24 characters of `a-z`, `0-9`, `-`, or `_`, and there are at most
+    /// [`MAX_TAGS`]. An empty string clears them.
+    pub fn with_tags(mut self, raw: &str) -> Result<Self, String> {
+        self.tags = parse_tags(raw)?;
+        Ok(self)
+    }
+
+    /// Whether this session has `tag` (case-insensitive, exact match).
+    pub fn has_tag(&self, tag: &str) -> bool {
+        let tag = tag.trim().to_lowercase();
+        self.tags.contains(&tag)
+    }
+
     /// Parse one data row in the PairLog TSV format.
+    ///
+    /// Rows have five fields, or six when they carry tags.
     pub fn from_tsv(line: &str) -> Result<Self, String> {
         let parts: Vec<&str> = line.split('\t').collect();
-        if parts.len() != 5 {
+        if parts.len() != 5 && parts.len() != 6 {
             return Err(format!(
-                "expected 5 tab-separated fields, found {}",
+                "expected 5 or 6 tab-separated fields, found {}",
                 parts.len()
             ));
         }
@@ -101,14 +129,23 @@ impl Session {
             .trim()
             .parse::<u32>()
             .map_err(|_| format!("invalid minutes value: {:?}", parts[3]))?;
-        Self::new(parts[0].trim(), parts[1], parts[2], minutes, parts[4])
+        let session = Self::new(parts[0].trim(), parts[1], parts[2], minutes, parts[4])?;
+        match parts.get(5) {
+            Some(tags) => session.with_tags(tags),
+            None => Ok(session),
+        }
     }
 
-    /// Serialize the session as one TSV row.
+    /// Serialize the session as one TSV row (always six fields).
     pub fn to_tsv(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}",
-            self.date, self.driver, self.navigator, self.minutes, self.summary
+            "{}\t{}\t{}\t{}\t{}\t{}",
+            self.date,
+            self.driver,
+            self.navigator,
+            self.minutes,
+            self.summary,
+            self.tags.join(",")
         )
     }
 
@@ -131,6 +168,33 @@ impl Session {
         names.sort_by_key(|name| name.to_lowercase());
         format!("{} + {}", names[0], names[1])
     }
+}
+
+fn parse_tags(raw: &str) -> Result<Vec<String>, String> {
+    let mut tags: Vec<String> = Vec::new();
+    for piece in raw.split(',') {
+        let tag = piece.trim().to_lowercase();
+        if tag.is_empty() {
+            continue;
+        }
+        if tag.chars().count() > 24
+            || !tag
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(format!(
+                "tag {tag:?} must be 1-24 characters of a-z, 0-9, - or _"
+            ));
+        }
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    if tags.len() > MAX_TAGS {
+        return Err(format!("a session can have at most {MAX_TAGS} tags"));
+    }
+    tags.sort();
+    Ok(tags)
 }
 
 /// Validate a `YYYY-MM-DD` calendar date.
@@ -224,9 +288,17 @@ pub struct SessionFilter<'a> {
     pub person: Option<&'a str>,
     pub since: Option<&'a str>,
     pub until: Option<&'a str>,
+    /// Only sessions carrying this tag.
+    pub tag: Option<&'a str>,
 }
 
 impl<'a> SessionFilter<'a> {
+    /// Also require `tag`. `None` or a blank tag keeps everything.
+    pub fn with_tag(mut self, tag: Option<&'a str>) -> Self {
+        self.tag = tag.filter(|tag| !tag.trim().is_empty());
+        self
+    }
+
     /// Build a filter, checking that both dates are real `YYYY-MM-DD` dates and
     /// that `since` is not after `until`.
     pub fn new(
@@ -249,6 +321,7 @@ impl<'a> SessionFilter<'a> {
             person,
             since,
             until,
+            tag: None,
         })
     }
 
@@ -258,6 +331,7 @@ impl<'a> SessionFilter<'a> {
         self.person
             .map(|name| session.involves(name))
             .unwrap_or(true)
+            && self.tag.map(|tag| session.has_tag(tag)).unwrap_or(true)
             && self
                 .since
                 .map(|since| session.date.as_str() >= since)
@@ -404,7 +478,7 @@ pub fn render_list(rows: &[(usize, Session)]) -> String {
                 session.driver.clone(),
                 session.navigator.clone(),
                 session.minutes.to_string(),
-                session.summary.clone(),
+                summary_with_tags(session),
             ]
         })
         .collect();
@@ -427,6 +501,33 @@ pub fn render_list(rows: &[(usize, Session)]) -> String {
         output.push('\n');
     }
     output.trim_end().to_string()
+}
+
+/// The summary as `list` shows it: tags, if any, follow as `#tag`.
+fn summary_with_tags(session: &Session) -> String {
+    if session.tags.is_empty() {
+        return session.summary.clone();
+    }
+    let tags: Vec<String> = session.tags.iter().map(|tag| format!("#{tag}")).collect();
+    format!("{} {}", session.summary, tags.join(" "))
+}
+
+/// Time per tag, most time first. Untagged sessions aren't counted.
+pub fn tag_totals(sessions: &[Session]) -> Vec<(String, usize, u32)> {
+    let mut tags: BTreeMap<&str, (usize, u32)> = BTreeMap::new();
+    for session in sessions {
+        for tag in &session.tags {
+            let entry = tags.entry(tag.as_str()).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += session.minutes;
+        }
+    }
+    let mut totals: Vec<(String, usize, u32)> = tags
+        .into_iter()
+        .map(|(tag, (count, minutes))| (tag.to_string(), count, minutes))
+        .collect();
+    totals.sort_by(|left, right| right.2.cmp(&left.2).then_with(|| left.0.cmp(&right.0)));
+    totals
 }
 
 fn format_row(cells: &[String; 6], widths: &[usize; 6]) -> String {
@@ -508,6 +609,22 @@ pub fn render_report(sessions: &[Session]) -> String {
         );
     }
 
+    let tags = tag_totals(sessions);
+    if !tags.is_empty() {
+        let _ = writeln!(&mut output, "\n## Tags\n");
+        let _ = writeln!(&mut output, "| Tag | Sessions | Time |");
+        let _ = writeln!(&mut output, "|---|---:|---:|");
+        for (tag, count, minutes) in &tags {
+            let _ = writeln!(
+                &mut output,
+                "| {} | {} | {} |",
+                escape_markdown_cell(tag),
+                count,
+                format_duration(*minutes)
+            );
+        }
+    }
+
     let _ = writeln!(&mut output, "\n## Sessions\n");
     let _ = writeln!(
         &mut output,
@@ -535,16 +652,17 @@ pub fn render_report(sessions: &[Session]) -> String {
 /// single quote so spreadsheet apps show them as text instead of running them
 /// as formulas.
 pub fn render_csv(sessions: &[Session]) -> String {
-    let mut output = String::from("date,driver,navigator,minutes,summary\r\n");
+    let mut output = String::from("date,driver,navigator,minutes,summary,tags\r\n");
     for session in sessions {
         let _ = write!(
             &mut output,
-            "{},{},{},{},{}\r\n",
+            "{},{},{},{},{},{}\r\n",
             csv_cell(&session.date),
             csv_cell(&session.driver),
             csv_cell(&session.navigator),
             session.minutes,
-            csv_cell(&session.summary)
+            csv_cell(&session.summary),
+            csv_cell(&session.tags.join(","))
         );
     }
     output
@@ -572,12 +690,18 @@ pub fn render_json(sessions: &[Session]) -> String {
     for (index, session) in sessions.iter().enumerate() {
         let _ = write!(
             &mut output,
-            "  {{\n    \"date\": {},\n    \"driver\": {},\n    \"navigator\": {},\n    \"minutes\": {},\n    \"summary\": {}\n  }}",
+            "  {{\n    \"date\": {},\n    \"driver\": {},\n    \"navigator\": {},\n    \"minutes\": {},\n    \"summary\": {},\n    \"tags\": [{}]\n  }}",
             json_string(&session.date),
             json_string(&session.driver),
             json_string(&session.navigator),
             session.minutes,
-            json_string(&session.summary)
+            json_string(&session.summary),
+            session
+                .tags
+                .iter()
+                .map(|tag| json_string(tag))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         output.push_str(if index + 1 < sessions.len() {
             ",\n"
@@ -645,7 +769,7 @@ pub fn load_sessions_lenient(path: &Path) -> Result<(Vec<Session>, Vec<String>),
     for (index, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim_end_matches('\r');
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed == HEADER {
+        if trimmed.is_empty() || trimmed == HEADER || trimmed == LEGACY_HEADER {
             continue;
         }
         match Session::from_tsv(line) {
@@ -1269,16 +1393,16 @@ mod tests {
         ];
         let csv = render_csv(&sessions);
         let lines: Vec<&str> = csv.split("\r\n").collect();
-        assert_eq!(lines[0], "date,driver,navigator,minutes,summary");
+        assert_eq!(lines[0], "date,driver,navigator,minutes,summary,tags");
         assert_eq!(
             lines[1],
-            "2026-12-21,Mithila,Sajid,45,\"Parser, tests and \"\"docs\"\"\""
+            "2026-12-21,Mithila,Sajid,45,\"Parser, tests and \"\"docs\"\"\","
         );
         assert_eq!(
             lines[2],
-            "2026-12-21,Sajid,Mithila,20,\"'=HYPERLINK(\"\"x\"\")\""
+            "2026-12-21,Sajid,Mithila,20,\"'=HYPERLINK(\"\"x\"\")\","
         );
-        assert_eq!(lines[3], "2026-12-22,Sajid,Mithila,10,'-1 bug left");
+        assert_eq!(lines[3], "2026-12-22,Sajid,Mithila,10,'-1 bug left,");
         assert_eq!(lines[4], "");
     }
 
@@ -1327,7 +1451,7 @@ mod tests {
         assert_eq!(summaries, vec!["Good row", "Also good"]);
         assert_eq!(problems.len(), 2);
         assert!(problems[0].ends_with(":3: invalid calendar date: 2026-02-30"));
-        assert!(problems[1].contains(":4: expected 5 tab-separated fields"));
+        assert!(problems[1].contains(":4: expected 5 or 6 tab-separated fields"));
 
         let strict = load_sessions(&path).unwrap_err();
         assert!(strict.contains(":3:"));
@@ -1336,6 +1460,63 @@ mod tests {
         assert!(fs::read_to_string(&path).unwrap().contains("not a row"));
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn tags_are_cleaned_round_trip_and_load_from_old_rows() {
+        let session = Session::new("2026-12-21", "A", "B", 30, "Work")
+            .unwrap()
+            .with_tags(" UI, bugfix ,ui,,release-1 ")
+            .unwrap();
+        assert_eq!(session.tags, vec!["bugfix", "release-1", "ui"]);
+        assert!(session.has_tag("UI"));
+        assert!(!session.has_tag("u"));
+        assert_eq!(Session::from_tsv(&session.to_tsv()).unwrap(), session);
+
+        // A five-field row from before tags existed still loads, with no tags.
+        let old = Session::from_tsv("2026-12-20\tA\tB\t30\tOld row").unwrap();
+        assert!(old.tags.is_empty());
+
+        let base = Session::new("2026-12-21", "A", "B", 30, "Work").unwrap();
+        assert!(base.clone().with_tags("has space").is_err());
+        assert!(base.clone().with_tags("emoji-\u{1f600}").is_err());
+        assert!(base.clone().with_tags(&"x".repeat(25)).is_err());
+        assert!(base.clone().with_tags("a,b,c,d,e,f").is_err());
+        assert!(base.with_tags("a,b,c,d,e").is_ok());
+    }
+
+    #[test]
+    fn tag_filter_report_and_exports_include_tags() {
+        let sessions = vec![
+            Session::new("2026-12-21", "A", "B", 30, "Fix parser")
+                .unwrap()
+                .with_tags("bugfix,cli")
+                .unwrap(),
+            Session::new("2026-12-21", "B", "A", 45, "New form")
+                .unwrap()
+                .with_tags("ui")
+                .unwrap(),
+            Session::new("2026-12-22", "A", "B", 15, "Untagged").unwrap(),
+        ];
+        let filter = SessionFilter::default().with_tag(Some("BugFix"));
+        assert_eq!(filter_sessions(&sessions, &filter).len(), 1);
+        let blank = SessionFilter::default().with_tag(Some(" "));
+        assert_eq!(filter_sessions(&sessions, &blank).len(), 3);
+
+        let report = render_report(&sessions);
+        assert!(report.contains("## Tags"));
+        assert!(report.contains("| ui | 1 | 45m |"));
+        assert!(report.contains("| bugfix | 1 | 30m |"));
+        assert!(!render_report(&sessions[2..]).contains("## Tags"));
+
+        assert!(
+            render_list(&filter_numbered(&sessions, &SessionFilter::default()))
+                .contains("Fix parser #bugfix #cli")
+        );
+        assert!(render_csv(&sessions).contains(",Fix parser,\"bugfix,cli\"\r\n"));
+        let json = render_json(&sessions);
+        assert!(json.contains("\"tags\": [\"bugfix\", \"cli\"]"));
+        assert!(json.contains("\"tags\": []"));
     }
 
     #[test]

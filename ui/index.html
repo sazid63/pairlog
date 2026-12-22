@@ -137,6 +137,18 @@
                 ></textarea>
               </label>
 
+              <label class="field">
+                <span>Tags <small>(optional, comma separated)</small></span>
+                <input
+                  id="tags"
+                  name="tags"
+                  type="text"
+                  maxlength="130"
+                  placeholder="e.g. bugfix, ui"
+                  autocomplete="off"
+                />
+              </label>
+
               <p class="form-error" id="formError" role="alert" hidden></p>
 
               <div class="form-footer">
@@ -200,6 +212,7 @@
                 <input id="untilInput" type="date" />
               </label>
               <button class="ghost-button" id="clearDates" type="button" hidden>All dates</button>
+              <button class="ghost-button" id="clearTag" type="button" aria-label="Clear the tag filter" hidden></button>
             </div>
 
             <div class="log-warning" id="logWarning" role="status" hidden>

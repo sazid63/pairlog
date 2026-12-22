@@ -18,6 +18,7 @@ struct SessionView {
     navigator: String,
     minutes: u32,
     summary: String,
+    tags: Vec<String>,
 }
 
 impl SessionView {
@@ -29,6 +30,7 @@ impl SessionView {
             navigator: session.navigator,
             minutes: session.minutes,
             summary: session.summary,
+            tags: session.tags,
         }
     }
 }
@@ -49,6 +51,9 @@ struct SessionInput {
     navigator: String,
     minutes: u32,
     summary: String,
+    /// Comma-separated, as typed in the form. Missing means no tags.
+    #[serde(default)]
+    tags: Option<String>,
 }
 
 impl SessionInput {
@@ -59,7 +64,8 @@ impl SessionInput {
             &self.navigator,
             self.minutes,
             &self.summary,
-        )
+        )?
+        .with_tags(self.tags.as_deref().unwrap_or(""))
     }
 }
 
@@ -82,6 +88,7 @@ fn list_sessions(
     pair: Option<String>,
     since: Option<String>,
     until: Option<String>,
+    tag: Option<String>,
 ) -> Result<LogView, String> {
     let path = data_path(&app)?;
     let (sessions, problems) = load_sessions_lenient(&path)?;
@@ -90,7 +97,9 @@ fn list_sessions(
         normalize_pair(since),
         normalize_pair(until),
     );
-    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
+    let tag = normalize_pair(tag);
+    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?
+        .with_tag(tag.as_deref());
     Ok(LogView {
         sessions: filter_numbered(&sessions, &filter)
             .into_iter()
@@ -101,15 +110,8 @@ fn list_sessions(
 }
 
 #[tauri::command]
-fn add_session(
-    app: AppHandle,
-    date: String,
-    driver: String,
-    navigator: String,
-    minutes: u32,
-    summary: String,
-) -> Result<SessionView, String> {
-    let session = Session::new(&date, &driver, &navigator, minutes, &summary)?;
+fn add_session(app: AppHandle, session: SessionInput) -> Result<SessionView, String> {
+    let session = session.into_session()?;
     let path = data_path(&app)?;
     append_session(&path, &session)?;
     let number = load_sessions_lenient(&path)?.0.len();
@@ -119,16 +121,8 @@ fn add_session(
 /// Delete one row. The UI sends the row's fields too, so a log that changed on
 /// disk since the view was loaded is refused instead of losing the wrong row.
 #[tauri::command]
-fn remove_session(
-    app: AppHandle,
-    number: usize,
-    date: String,
-    driver: String,
-    navigator: String,
-    minutes: u32,
-    summary: String,
-) -> Result<(), String> {
-    let expected = Session::new(&date, &driver, &navigator, minutes, &summary)?;
+fn remove_session(app: AppHandle, number: usize, session: SessionInput) -> Result<(), String> {
+    let expected = session.into_session()?;
     let path = data_path(&app)?;
     delete_session(&path, number, Some(&expected))?;
     Ok(())
@@ -166,6 +160,7 @@ fn build_report(
     since: Option<String>,
     until: Option<String>,
     format: Option<String>,
+    tag: Option<String>,
 ) -> Result<String, String> {
     let render: fn(&[Session]) -> String = match format.as_deref().unwrap_or("markdown") {
         "markdown" => render_report,
@@ -180,7 +175,9 @@ fn build_report(
         normalize_pair(since),
         normalize_pair(until),
     );
-    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
+    let tag = normalize_pair(tag);
+    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?
+        .with_tag(tag.as_deref());
     Ok(render(&filter_sessions(&sessions, &filter)))
 }
 
