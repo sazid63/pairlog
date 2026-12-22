@@ -4,8 +4,57 @@ use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::session::{Session, HEADER, LEGACY_HEADER};
+
+/// How long a change waits for another PairLog process to finish before
+/// giving up.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+/// Holds an exclusive lock on `<log>.lock` while one change reads, edits, and
+/// writes the log, so the CLI and the desktop app (or two terminals) can't
+/// both rewrite it at once and lose one of the changes.
+///
+/// It's an OS advisory lock on an open file, so it is released when the guard
+/// drops, and also if the process crashes. No stale lock is ever left behind.
+/// The small `.lock` file itself stays next to the log; that's harmless.
+struct LogLock {
+    _file: fs::File,
+}
+
+impl LogLock {
+    fn acquire(path: &Path) -> Result<Self, String> {
+        let lock_path = with_suffix(path, ".lock");
+        ensure_parent(&lock_path)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|error| format!("failed to open {}: {error}", lock_path.display()))?;
+        let started = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
+                    thread::sleep(Duration::from_millis(25));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(format!(
+                        "{} is being changed by another PairLog window or command; \
+                         try again in a moment",
+                        path.display()
+                    ));
+                }
+                Err(fs::TryLockError::Error(error)) => {
+                    return Err(format!("failed to lock {}: {error}", lock_path.display()))
+                }
+            }
+        }
+    }
+}
 
 /// Split `incoming` into the sessions that aren't in `existing` yet and a
 /// count of the ones that are. Exact matches count as duplicates, including a
@@ -32,12 +81,13 @@ pub fn new_sessions(existing: &[Session], incoming: Vec<Session>) -> (Vec<Sessio
 /// [`new_sessions`]). Returns how many were added and how many were skipped.
 /// The log is written once, atomically.
 pub fn import_sessions(path: &Path, incoming: Vec<Session>) -> Result<(usize, usize), String> {
+    let _lock = LogLock::acquire(path)?;
     let mut sessions = load_sessions(path)?;
     let (fresh, skipped) = new_sessions(&sessions, incoming);
     let added = fresh.len();
     if added > 0 {
         sessions.extend(fresh);
-        save_sessions(path, &sessions)?;
+        write_sessions(path, &sessions)?;
     }
     Ok((added, skipped))
 }
@@ -87,6 +137,7 @@ pub fn load_sessions_lenient(path: &Path) -> Result<(Vec<Session>, Vec<String>),
 /// Append one session to a TSV file, creating the parent directory and header if needed.
 pub fn append_session(path: &Path, session: &Session) -> Result<(), String> {
     ensure_parent(path)?;
+    let _lock = LogLock::acquire(path)?;
     back_up_log(path)?;
     let needs_header = !path.exists()
         || fs::metadata(path)
@@ -172,6 +223,7 @@ fn back_up_log(path: &Path) -> Result<(), String> {
 /// The backup is checked before anything moves: if it doesn't parse, nothing
 /// changes. Returns `(sessions now in the log, sessions before the undo)`.
 pub fn restore_backup(path: &Path) -> Result<(usize, usize), String> {
+    let _lock = LogLock::acquire(path)?;
     let backup = backup_path(path);
     if !backup.exists() {
         return Err(format!(
@@ -226,6 +278,11 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 /// to a temporary file next to the log and are then renamed over it, so a
 /// crash or full disk never leaves a half-written log.
 pub fn save_sessions(path: &Path, sessions: &[Session]) -> Result<(), String> {
+    let _lock = LogLock::acquire(path)?;
+    write_sessions(path, sessions)
+}
+
+fn write_sessions(path: &Path, sessions: &[Session]) -> Result<(), String> {
     ensure_parent(path)?;
     let mut text = String::with_capacity(64 * (sessions.len() + 1));
     text.push_str(HEADER);
@@ -263,6 +320,7 @@ pub fn delete_session(
     number: usize,
     expected: Option<&Session>,
 ) -> Result<Session, String> {
+    let _lock = LogLock::acquire(path)?;
     let mut sessions = load_sessions(path)?;
     check_number(number, sessions.len())?;
     if let Some(expected) = expected {
@@ -271,7 +329,7 @@ pub fn delete_session(
         }
     }
     let removed = sessions.remove(number - 1);
-    save_sessions(path, &sessions)?;
+    write_sessions(path, &sessions)?;
     Ok(removed)
 }
 
@@ -285,6 +343,7 @@ pub fn update_session(
     expected: Option<&Session>,
     updated: Session,
 ) -> Result<Session, String> {
+    let _lock = LogLock::acquire(path)?;
     let mut sessions = load_sessions(path)?;
     check_number(number, sessions.len())?;
     if let Some(expected) = expected {
@@ -293,7 +352,7 @@ pub fn update_session(
         }
     }
     let previous = std::mem::replace(&mut sessions[number - 1], updated);
-    save_sessions(path, &sessions)?;
+    write_sessions(path, &sessions)?;
     Ok(previous)
 }
 
@@ -302,10 +361,11 @@ pub fn update_session(
 /// Used to undo a delete. A `number` past the end appends instead, so undo
 /// still works if other rows were removed in the meantime.
 pub fn insert_session(path: &Path, number: usize, session: Session) -> Result<usize, String> {
+    let _lock = LogLock::acquire(path)?;
     let mut sessions = load_sessions(path)?;
     let index = number.saturating_sub(1).min(sessions.len());
     sessions.insert(index, session);
-    save_sessions(path, &sessions)?;
+    write_sessions(path, &sessions)?;
     Ok(index + 1)
 }
 
