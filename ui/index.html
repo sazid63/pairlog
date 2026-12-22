@@ -237,10 +237,18 @@
               <table id="sessionTable">
                 <thead>
                   <tr>
-                    <th scope="col">Date</th>
-                    <th scope="col">Driver</th>
-                    <th scope="col">Navigator</th>
-                    <th scope="col" class="num">Min</th>
+                    <th scope="col" data-sort="date" aria-sort="none">
+                      <button class="sort-button" type="button">Date</button>
+                    </th>
+                    <th scope="col" data-sort="driver" aria-sort="none">
+                      <button class="sort-button" type="button">Driver</button>
+                    </th>
+                    <th scope="col" data-sort="navigator" aria-sort="none">
+                      <button class="sort-button" type="button">Navigator</button>
+                    </th>
+                    <th scope="col" class="num" data-sort="minutes" aria-sort="none">
+                      <button class="sort-button" type="button">Min</button>
+                    </th>
                     <th scope="col">Summary</th>
                     <th scope="col"><span class="visually-hidden">Actions</span></th>
                   </tr>
