@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
     insert_session, known_people, load_sessions_lenient, now_unix, parse_duration, read_timer,
-    render_csv, render_json, render_report, render_report_summary, start_timer, stop_timer,
-    update_session, Session, SessionFilter, Timer,
+    recent_weeks, render_csv, render_json, render_report, render_report_summary, start_timer,
+    stop_timer, today_local, update_session, Session, SessionFilter, Timer,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -185,6 +185,51 @@ fn edit_session(
     Ok(SessionView::new(number, updated))
 }
 
+/// One bar of the weekly chart.
+#[derive(Debug, Serialize)]
+struct WeekView {
+    week_of: String,
+    sessions: usize,
+    minutes: u32,
+}
+
+/// How many weeks the chart shows.
+const CHART_WEEKS: usize = 12;
+
+/// Totals for the last 12 weeks, empty weeks included, with the same
+/// filters as the table. The last bar is this week, or the week of the
+/// "until" date when one is set.
+#[tauri::command]
+fn weekly_chart(
+    app: AppHandle,
+    pair: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    tag: Option<String>,
+) -> Result<Vec<WeekView>, String> {
+    let path = data_path(&app)?;
+    let (sessions, _problems) = load_sessions_lenient(&path)?;
+    let (pair, since, until, tag) = (
+        normalize_pair(pair),
+        normalize_pair(since),
+        normalize_pair(until),
+        normalize_pair(tag),
+    );
+    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?
+        .with_tag(tag.as_deref());
+    let last_day = until.clone().unwrap_or_else(today_local);
+    Ok(
+        recent_weeks(&filter_sessions(&sessions, &filter), &last_day, CHART_WEEKS)
+            .into_iter()
+            .map(|week| WeekView {
+                week_of: week.week_of,
+                sessions: week.sessions,
+                minutes: week.minutes,
+            })
+            .collect(),
+    )
+}
+
 /// A running timer as the UI shows it. The UI counts the seconds itself from
 /// `started_at`; the timer lives in a file next to the log, so one started
 /// with `pairlog start` shows up here too.
@@ -313,6 +358,7 @@ pub fn run() {
             build_report,
             people,
             data_file,
+            weekly_chart,
             timer_status,
             timer_start,
             timer_stop,

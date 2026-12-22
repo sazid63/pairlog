@@ -818,3 +818,31 @@ fn summary_report_drops_only_the_session_table() {
     assert!(full.starts_with(&summary));
     assert_eq!(render_report_summary(&[]), render_report(&[]));
 }
+
+#[test]
+fn recent_weeks_fill_gaps_and_end_on_the_given_week() {
+    let sessions = vec![
+        Session::new("2026-11-30", "A", "B", 30, "Old").unwrap(),
+        Session::new("2026-12-08", "A", "B", 40, "Tue").unwrap(),
+        Session::new("2026-12-10", "A", "B", 20, "Thu").unwrap(),
+        Session::new("2026-12-23", "A", "B", 99, "After the window").unwrap(),
+    ];
+    // 2026-12-20 is a Sunday, so its week starts Monday 2026-12-14.
+    let weeks = recent_weeks(&sessions, "2026-12-20", 3);
+    let summary: Vec<(&str, usize, u32)> = weeks
+        .iter()
+        .map(|week| (week.week_of.as_str(), week.sessions, week.minutes))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("2026-11-30", 1, 30),
+            ("2026-12-07", 2, 60),
+            ("2026-12-14", 0, 0)
+        ]
+    );
+    // Across a year boundary.
+    let weeks = recent_weeks(&[], "2027-01-02", 2);
+    assert_eq!(weeks[0].week_of, "2026-12-21");
+    assert_eq!(weeks[1].week_of, "2026-12-28");
+}
