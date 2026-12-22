@@ -73,7 +73,7 @@ New sessions default to today's date in your computer's time zone. `--date yeste
 
 CLI sessions are stored in `.pairlog/sessions.tsv` by default. The desktop app stores its data in the system app-data folder; the current path is shown in the top-right corner of the window.
 
-Before any change (add, edit, delete, import), the previous version of the log is copied to `sessions.tsv.bak` next to it. Only the latest copy is kept. If a command goes wrong, `pairlog undo` swaps the two files back, and running it again redoes the change.
+Before any change (add, edit, delete, import), the previous version of the log is copied to `sessions.tsv.bak` next to it. Only the latest copy is kept. If a command goes wrong, `pairlog undo` swaps the two files back, and running it again redoes the change. Changes also take a short lock on `sessions.tsv.lock`, so the app and the CLI can be open on the same file at once without losing each other's edits.
 
 ## Project layout
 

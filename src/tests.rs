@@ -682,3 +682,34 @@ fn every_change_backs_up_the_previous_log() {
 
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn concurrent_changes_never_lose_a_session() {
+    // Each insert reads the whole log, adds one row, and writes it back. If
+    // two of them overlapped, one row would be lost. The lock prevents that.
+    let path = scratch_file("lock");
+    save_sessions(&path, &[]).unwrap();
+    let threads: Vec<_> = (0..8)
+        .map(|worker| {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                for round in 0..25 {
+                    let session = Session::new(
+                        "2026-12-22",
+                        &format!("Worker {worker}"),
+                        "Navigator",
+                        10,
+                        &format!("round {round}"),
+                    )
+                    .unwrap();
+                    insert_session(&path, 1, session).unwrap();
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert_eq!(load_sessions(&path).unwrap().len(), 200);
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}
