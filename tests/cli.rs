@@ -863,3 +863,24 @@ fn help_for_one_command() {
     assert_eq!(unknown.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("\"exprot\""));
 }
+
+#[cfg(unix)]
+#[test]
+fn bash_completion_script_parses_and_completes() {
+    let script = run(&["completions", "bash"]);
+    assert!(script.status.success(), "{script:?}");
+    let dir = scratch_path("completions");
+    let path = dir.with_file_name("pairlog.bash");
+    fs::write(&path, &script.stdout).unwrap();
+    let probe = format!(
+        "source {}; COMP_WORDS=(pairlog --file x.tsv export --format ''); COMP_CWORD=5; _pairlog; echo \"${{COMPREPLY[*]}}\"",
+        path.display()
+    );
+    let output = Command::new("bash").args(["-c", &probe]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "csv json");
+
+    let unknown = run(&["completions", "tcsh"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    let _ = fs::remove_dir_all(dir.parent().unwrap());
+}
