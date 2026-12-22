@@ -45,6 +45,7 @@ const elements = {
   logWarningTitle: document.getElementById("logWarningTitle"),
   logWarningList: document.getElementById("logWarningList"),
   importCsv: document.getElementById("importCsv"),
+  showDataFile: document.getElementById("showDataFile"),
   weeklyChart: document.getElementById("weeklyChart"),
   chartTotal: document.getElementById("chartTotal"),
   timerBar: document.getElementById("timerBar"),
@@ -1068,6 +1069,13 @@ async function init() {
       .addEventListener("click", () => cycleSort(header.dataset.sort));
   }
   elements.importCsv.addEventListener("click", importCsv);
+  elements.showDataFile.addEventListener("click", async () => {
+    try {
+      await invoke("show_data_file");
+    } catch (error) {
+      showToast(`Could not show the file: ${error}`);
+    }
+  });
   elements.startTimer.addEventListener("click", startTimer);
   elements.stopTimer.addEventListener("click", stopTimer);
   elements.discardTimer.addEventListener("click", discardTimer);
