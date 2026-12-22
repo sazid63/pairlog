@@ -414,3 +414,37 @@ fn default_date_follows_the_local_time_zone() {
         );
     }
 }
+
+#[test]
+fn views_skip_broken_rows_with_a_warning() {
+    let file = scratch_path("broken-rows");
+    let file_arg = file.to_str().unwrap();
+    fs::write(
+        &file,
+        "date\tdriver\tnavigator\tminutes\tsummary\n\
+         2026-12-20\tMithila Islam\tSajid Hossain\t30\tFirst good row\n\
+         2026-12-20\tMithila Islam\tSajid Hossain\tthirty\tBad minutes\n\
+         2026-12-21\tSajid Hossain\tMithila Islam\t20\tSecond good row\n",
+    )
+    .unwrap();
+
+    let list = run(&["list", "--file", file_arg]);
+    assert!(list.status.success(), "{list:?}");
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    let stderr = String::from_utf8_lossy(&list.stderr);
+    assert!(stdout.contains("First good row"));
+    assert!(stdout.contains("Second good row"));
+    assert!(!stdout.contains("Bad minutes"));
+    assert!(stderr.contains("warning: skipped"));
+    assert!(stderr.contains(":3: invalid minutes value"));
+
+    let report = run(&["report", "--file", file_arg]);
+    assert!(String::from_utf8_lossy(&report.stdout).contains("- Sessions: 2"));
+
+    // Rewriting commands refuse, so the broken row is never lost.
+    let delete = run(&["delete", "--file", file_arg, "1"]);
+    assert_eq!(delete.status.code(), Some(1));
+    assert!(fs::read_to_string(&file).unwrap().contains("Bad minutes"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

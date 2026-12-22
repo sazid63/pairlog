@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration, init_file,
-    load_sessions, render_csv, render_json, render_list, render_report, today_local,
-    update_session, Session, SessionFilter,
+    load_sessions, load_sessions_lenient, render_csv, render_json, render_list, render_report,
+    today_local, update_session, Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -336,7 +336,7 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
     }
 
     let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
-    let sessions = load_sessions(path).map_err(CliError::Runtime)?;
+    let sessions = load_readable(path)?;
     if as_report {
         Ok(render_report(&filter_sessions(&sessions, &filter)))
     } else {
@@ -382,7 +382,7 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
         None => return Err(CliError::Usage("export requires --format".to_string())),
     };
     let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
-    let sessions = filter_sessions(&load_sessions(path).map_err(CliError::Runtime)?, &filter);
+    let sessions = filter_sessions(&load_readable(path)?, &filter);
     let text = render(&sessions);
 
     let Some(output) = output else {
@@ -418,6 +418,29 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
         },
         output.display()
     ))
+}
+
+/// Load for a read-only command: skip broken rows, but say which ones on stderr
+/// so the user can fix them. stdout stays clean for reports and exports.
+fn load_readable(path: &Path) -> Result<Vec<Session>, CliError> {
+    let (sessions, problems) = load_sessions_lenient(path).map_err(CliError::Runtime)?;
+    for problem in &problems {
+        eprintln!("warning: skipped {problem}");
+    }
+    if !problems.is_empty() {
+        eprintln!(
+            "warning: {} {} skipped; fix {} to include {}",
+            problems.len(),
+            if problems.len() == 1 {
+                "row was"
+            } else {
+                "rows were"
+            },
+            if problems.len() == 1 { "it" } else { "them" },
+            if problems.len() == 1 { "it" } else { "them" },
+        );
+    }
+    Ok(sessions)
 }
 
 fn take_option<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<&'a str, CliError> {

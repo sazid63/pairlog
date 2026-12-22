@@ -566,14 +566,31 @@ fn escape_markdown_cell(value: &str) -> String {
 }
 
 /// Load sessions from a TSV file. A missing file is treated as an empty log.
+///
+/// Any malformed row is an error. Everything that rewrites the log (edit,
+/// delete) uses this, so a broken row is never silently dropped from disk.
 pub fn load_sessions(path: &Path) -> Result<Vec<Session>, String> {
+    let (sessions, problems) = load_sessions_lenient(path)?;
+    match problems.into_iter().next() {
+        Some(problem) => Err(problem),
+        None => Ok(sessions),
+    }
+}
+
+/// Load the rows that parse and describe the ones that don't.
+///
+/// For read-only views (list, report, export, the desktop log): one bad row,
+/// say from a hand edit, shouldn't hide every other session. Each problem
+/// reads like `path:LINE: reason`. Reading the file itself can still fail.
+pub fn load_sessions_lenient(path: &Path) -> Result<(Vec<Session>, Vec<String>), String> {
     if !path.exists() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
 
     let text = fs::read_to_string(path)
         .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
     let mut sessions = Vec::new();
+    let mut problems = Vec::new();
 
     for (index, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim_end_matches('\r');
@@ -581,12 +598,13 @@ pub fn load_sessions(path: &Path) -> Result<Vec<Session>, String> {
         if trimmed.is_empty() || trimmed == HEADER {
             continue;
         }
-        let session = Session::from_tsv(line)
-            .map_err(|error| format!("{}:{}: {error}", path.display(), index + 1))?;
-        sessions.push(session);
+        match Session::from_tsv(line) {
+            Ok(session) => sessions.push(session),
+            Err(error) => problems.push(format!("{}:{}: {error}", path.display(), index + 1)),
+        }
     }
 
-    Ok(sessions)
+    Ok((sessions, problems))
 }
 
 /// Append one session to a TSV file, creating the parent directory and header if needed.
@@ -1140,6 +1158,33 @@ mod tests {
         assert!(json.contains("Line\\u2028separator"));
         assert!(json.trim_end().ends_with(']'));
         assert_eq!(render_json(&[]), "[]\n");
+    }
+
+    #[test]
+    fn lenient_load_skips_bad_rows_but_strict_load_refuses() {
+        let path = scratch_file("lenient");
+        fs::write(
+            &path,
+            format!(
+                "{HEADER}\n2026-12-20\tA\tB\t30\tGood row\n2026-02-30\tA\tB\t30\tBad date\nnot a row\n2026-12-21\tC\tD\t15\tAlso good\n"
+            ),
+        )
+        .unwrap();
+
+        let (sessions, problems) = load_sessions_lenient(&path).unwrap();
+        let summaries: Vec<&str> = sessions.iter().map(|s| s.summary.as_str()).collect();
+        assert_eq!(summaries, vec!["Good row", "Also good"]);
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].ends_with(":3: invalid calendar date: 2026-02-30"));
+        assert!(problems[1].contains(":4: expected 5 tab-separated fields"));
+
+        let strict = load_sessions(&path).unwrap_err();
+        assert!(strict.contains(":3:"));
+        // Rewrites go through the strict loader, so the bad rows stay on disk.
+        assert!(delete_session(&path, 1, None).is_err());
+        assert!(fs::read_to_string(&path).unwrap().contains("not a row"));
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

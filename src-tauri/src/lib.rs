@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, load_sessions, render_csv,
-    render_json, render_report, update_session, Session, SessionFilter,
+    append_session, delete_session, filter_numbered, filter_sessions, load_sessions_lenient,
+    render_csv, render_json, render_report, update_session, Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -30,6 +30,14 @@ impl SessionView {
             summary: session.summary,
         }
     }
+}
+
+/// The log as the UI shows it: the rows that parsed, plus a note for each row
+/// that didn't, so one bad line doesn't hide the whole log.
+#[derive(Debug, Serialize)]
+struct LogView {
+    sessions: Vec<SessionView>,
+    problems: Vec<String>,
 }
 
 /// Session fields as the UI sends them.
@@ -73,19 +81,22 @@ fn list_sessions(
     pair: Option<String>,
     since: Option<String>,
     until: Option<String>,
-) -> Result<Vec<SessionView>, String> {
+) -> Result<LogView, String> {
     let path = data_path(&app)?;
-    let sessions = load_sessions(&path)?;
+    let (sessions, problems) = load_sessions_lenient(&path)?;
     let (pair, since, until) = (
         normalize_pair(pair),
         normalize_pair(since),
         normalize_pair(until),
     );
     let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
-    Ok(filter_numbered(&sessions, &filter)
-        .into_iter()
-        .map(|(number, session)| SessionView::new(number, session))
-        .collect())
+    Ok(LogView {
+        sessions: filter_numbered(&sessions, &filter)
+            .into_iter()
+            .map(|(number, session)| SessionView::new(number, session))
+            .collect(),
+        problems,
+    })
 }
 
 #[tauri::command]
@@ -100,7 +111,7 @@ fn add_session(
     let session = Session::new(&date, &driver, &navigator, minutes, &summary)?;
     let path = data_path(&app)?;
     append_session(&path, &session)?;
-    let number = load_sessions(&path)?.len();
+    let number = load_sessions_lenient(&path)?.0.len();
     Ok(SessionView::new(number, session))
 }
 
@@ -154,7 +165,7 @@ fn build_report(
         other => return Err(format!("unknown report format: {other}")),
     };
     let path = data_path(&app)?;
-    let sessions = load_sessions(&path)?;
+    let (sessions, _problems) = load_sessions_lenient(&path)?;
     let (pair, since, until) = (
         normalize_pair(pair),
         normalize_pair(since),
