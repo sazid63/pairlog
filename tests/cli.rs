@@ -289,3 +289,62 @@ fn list_and_report_accept_a_date_range() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn export_prints_or_saves_csv_and_json() {
+    let file = scratch_path("export");
+    let file_arg = file.to_str().unwrap();
+    let added = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-12-21",
+        "--driver",
+        "Mithila Islam",
+        "--navigator",
+        "Sajid Hossain",
+        "--minutes",
+        "45",
+        "--summary",
+        "Parser, tests",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+
+    let csv = run(&["export", "--file", file_arg, "--format", "csv"]);
+    let csv_stdout = String::from_utf8_lossy(&csv.stdout);
+    assert!(csv.status.success(), "{csv:?}");
+    assert!(csv_stdout.starts_with("date,driver,navigator,minutes,summary"));
+    assert!(csv_stdout.contains("2026-12-21,Mithila Islam,Sajid Hossain,45,\"Parser, tests\""));
+
+    let out = file.with_file_name("out.json");
+    let out_arg = out.to_str().unwrap();
+    let saved = run(&[
+        "export", "--file", file_arg, "--format", "json", "--output", out_arg,
+    ]);
+    assert!(saved.status.success(), "{saved:?}");
+    assert!(String::from_utf8_lossy(&saved.stdout).contains("Exported 1 session"));
+    let json = fs::read_to_string(&out).unwrap();
+    assert!(json.contains("\"summary\": \"Parser, tests\""));
+
+    let again = run(&[
+        "export", "--file", file_arg, "--format", "json", "--output", out_arg,
+    ]);
+    assert_eq!(again.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&again.stderr).contains("--force"));
+
+    let forced = run(&[
+        "export", "--file", file_arg, "--format", "csv", "--output", out_arg, "--force",
+    ]);
+    assert!(forced.status.success(), "{forced:?}");
+
+    let over_data = run(&[
+        "export", "--file", file_arg, "--format", "csv", "--output", file_arg, "--force",
+    ]);
+    assert_eq!(over_data.status.code(), Some(2));
+
+    let bad_format = run(&["export", "--file", file_arg, "--format", "xml"]);
+    assert_eq!(bad_format.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

@@ -13,6 +13,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 - Fix a typo or wrong time in a session (Edit in the app, or `pairlog edit <number> --minutes 50`).
 - Delete a session logged by mistake (two clicks in the app, or `pairlog delete <number>`).
 - Copy a Markdown report for a standup note or pull request.
+- Export sessions as CSV for a spreadsheet or JSON for other tools (`pairlog export --format csv`).
 - Store everything locally in `sessions.tsv`.
 
 ## Run the desktop app
@@ -40,6 +41,7 @@ cargo run -- add --driver "Mithila Islam" --navigator "Sajid Hossain" --minutes 
 cargo run -- list
 cargo run -- report
 cargo run -- report --since 2026-12-01 --until 2026-12-31   # one month
+cargo run -- export --format csv --output sessions.csv
 cargo run -- edit 2 --summary "Fixed the parser"   # only the fields you pass change
 cargo run -- delete 2   # number from the first column of `list`
 ```

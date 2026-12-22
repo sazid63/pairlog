@@ -936,3 +936,39 @@ tbody tr:hover .row-action,
   background: #ffffff;
   box-shadow: 0 0 0 3px rgba(15, 102, 93, 0.11);
 }
+
+.format-switch {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 2px;
+  background: #f9f5ed;
+}
+
+.format-switch label {
+  position: relative;
+  padding: 5px 10px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.format-switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.format-switch label:has(input:checked) {
+  background: var(--card);
+  color: var(--accent-strong);
+  box-shadow: 0 1px 3px rgba(34, 48, 42, 0.12);
+}
+
+.format-switch label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

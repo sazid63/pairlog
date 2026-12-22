@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, load_sessions, render_report,
-    update_session, Session, SessionFilter,
+    append_session, delete_session, filter_numbered, filter_sessions, load_sessions, render_csv,
+    render_json, render_report, update_session, Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -138,13 +138,21 @@ fn edit_session(
     Ok(SessionView::new(number, updated))
 }
 
+/// The report panel's text in the chosen format: `markdown`, `csv`, or `json`.
 #[tauri::command]
 fn build_report(
     app: AppHandle,
     pair: Option<String>,
     since: Option<String>,
     until: Option<String>,
+    format: Option<String>,
 ) -> Result<String, String> {
+    let render: fn(&[Session]) -> String = match format.as_deref().unwrap_or("markdown") {
+        "markdown" => render_report,
+        "csv" => render_csv,
+        "json" => render_json,
+        other => return Err(format!("unknown report format: {other}")),
+    };
     let path = data_path(&app)?;
     let sessions = load_sessions(&path)?;
     let (pair, since, until) = (
@@ -153,7 +161,7 @@ fn build_report(
         normalize_pair(until),
     );
     let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
-    Ok(render_report(&filter_sessions(&sessions, &filter)))
+    Ok(render(&filter_sessions(&sessions, &filter)))
 }
 
 #[tauri::command]
