@@ -609,6 +609,51 @@ async function refreshReport() {
   showToast("Report refreshed.");
 }
 
+function isTyping(target) {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+// Ctrl+Enter (Cmd+Enter on macOS) saves the form from any field in it.
+// "/" jumps to the person filter when you're not typing somewhere.
+// Escape cancels an edit, or clears and leaves the filter.
+function handleShortcut(event) {
+  if (event.isComposing) return;
+
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    if (elements.sessionForm.contains(event.target) && !elements.submitButton.disabled) {
+      event.preventDefault();
+      elements.sessionForm.requestSubmit(elements.submitButton);
+    }
+    return;
+  }
+
+  if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    if (!isTyping(event.target)) {
+      event.preventDefault();
+      elements.filterInput.focus();
+      elements.filterInput.select();
+    }
+    return;
+  }
+
+  if (event.key === "Escape") {
+    if (event.target === elements.filterInput) {
+      if (elements.filterInput.value) {
+        clearFilter();
+      } else {
+        elements.filterInput.blur();
+      }
+    } else if (state.editing && elements.sessionForm.contains(event.target)) {
+      stopEdit();
+    }
+  }
+}
+
 async function init() {
   elements.date.value = localToday();
 
@@ -621,6 +666,12 @@ async function init() {
   }
 
   elements.sessionForm.addEventListener("submit", handleSubmit);
+  document.addEventListener("keydown", handleShortcut);
+  if (/Mac|iPhone|iPad/.test(navigator.userAgent)) {
+    for (const key of document.querySelectorAll(".shortcut-hint kbd")) {
+      if (key.textContent === "Ctrl") key.textContent = "\u2318";
+    }
+  }
   elements.exampleButton.addEventListener("click", fillExample);
   elements.swapPeople.addEventListener("click", swapPeople);
   elements.cancelEdit.addEventListener("click", stopEdit);
