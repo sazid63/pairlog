@@ -668,6 +668,150 @@ pub fn render_csv(sessions: &[Session]) -> String {
     output
 }
 
+/// Parse CSV text (RFC 4180: quoted fields, doubled quotes, CRLF or LF) into
+/// rows of fields. Each row keeps the 1-based line it started on.
+fn parse_csv(text: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut line = 1;
+    let mut row_line = 1;
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+
+    while let Some(character) = chars.next() {
+        if in_quotes {
+            match character {
+                '"' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                '"' => in_quotes = false,
+                '\n' => {
+                    line += 1;
+                    field.push('\n');
+                }
+                other => field.push(other),
+            }
+            continue;
+        }
+        match character {
+            '"' if field.is_empty() => in_quotes = true,
+            ',' => row.push(std::mem::take(&mut field)),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' => {
+                row.push(std::mem::take(&mut field));
+                if !(row.len() == 1 && row[0].trim().is_empty()) {
+                    rows.push((row_line, std::mem::take(&mut row)));
+                }
+                row.clear();
+                line += 1;
+                row_line = line;
+            }
+            other => field.push(other),
+        }
+    }
+    if in_quotes {
+        return Err(format!("line {row_line}: a quoted field is never closed"));
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push((row_line, row));
+    }
+    Ok(rows)
+}
+
+/// Undo the formula guard that [`render_csv`] adds, so an export imports back
+/// to exactly what was exported.
+fn unguard_csv_cell(value: &str) -> &str {
+    match value.strip_prefix('\'') {
+        Some(rest) if rest.starts_with(['=', '+', '-', '@', '\t']) => rest,
+        _ => value,
+    }
+}
+
+/// Read sessions from CSV. The first row must name the columns: `date`,
+/// `driver`, `navigator`, `minutes`, and `summary` are required, `tags` is
+/// optional, and the order doesn't matter, so files from a spreadsheet work.
+///
+/// Every row is checked before anything is returned. If any row is bad, the
+/// error lists each bad line and no sessions are returned.
+pub fn parse_sessions_csv(text: &str) -> Result<Vec<Session>, String> {
+    let mut rows = parse_csv(text)?.into_iter();
+    let (_, header) = rows.next().ok_or("the CSV file is empty")?;
+    let header: Vec<String> = header
+        .iter()
+        .map(|name| name.trim().to_lowercase())
+        .collect();
+    let column = |name: &str| header.iter().position(|heading| heading == name);
+    let mut required = [0usize; 5];
+    for (slot, name) in ["date", "driver", "navigator", "minutes", "summary"]
+        .iter()
+        .enumerate()
+    {
+        required[slot] =
+            column(name).ok_or_else(|| format!("the CSV header has no {name:?} column"))?;
+    }
+    let tags_column = column("tags");
+
+    let mut sessions = Vec::new();
+    let mut problems = Vec::new();
+    for (line, fields) in rows {
+        let cell = |index: usize| {
+            fields
+                .get(index)
+                .map(|value| unguard_csv_cell(value))
+                .unwrap_or("")
+        };
+        let parsed = cell(required[3])
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("invalid minutes value: {:?}", cell(required[3])))
+            .and_then(|minutes| {
+                Session::new(
+                    cell(required[0]).trim(),
+                    cell(required[1]),
+                    cell(required[2]),
+                    minutes,
+                    cell(required[4]),
+                )
+            })
+            .and_then(|session| session.with_tags(tags_column.map(cell).unwrap_or("")));
+        match parsed {
+            Ok(session) => sessions.push(session),
+            Err(error) => problems.push(format!("line {line}: {error}")),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(format!(
+            "nothing was imported; fix these rows first:\n  {}",
+            problems.join("\n  ")
+        ));
+    }
+    Ok(sessions)
+}
+
+/// Add `incoming` to the log, skipping sessions already in it (exact matches,
+/// including ones repeated within `incoming`). Returns how many were added and
+/// how many were skipped. The log is written once, atomically.
+pub fn import_sessions(path: &Path, incoming: Vec<Session>) -> Result<(usize, usize), String> {
+    let mut sessions = load_sessions(path)?;
+    let mut added = 0;
+    let mut skipped = 0;
+    for session in incoming {
+        if sessions.contains(&session) {
+            skipped += 1;
+        } else {
+            sessions.push(session);
+            added += 1;
+        }
+    }
+    if added > 0 {
+        save_sessions(path, &sessions)?;
+    }
+    Ok((added, skipped))
+}
+
 fn csv_cell(value: &str) -> String {
     let guarded = if value.starts_with(['=', '+', '-', '@', '\t']) {
         format!("'{value}")
@@ -1517,6 +1661,69 @@ mod tests {
         let json = render_json(&sessions);
         assert!(json.contains("\"tags\": [\"bugfix\", \"cli\"]"));
         assert!(json.contains("\"tags\": []"));
+    }
+
+    #[test]
+    fn csv_export_imports_back_unchanged() {
+        let sessions = vec![
+            Session::new(
+                "2026-12-21",
+                "Mithila",
+                "Sajid",
+                45,
+                "Parser, tests and \"docs\"",
+            )
+            .unwrap()
+            .with_tags("cli,tests")
+            .unwrap(),
+            Session::new("2026-12-21", "Sajid", "Mithila", 20, "=SUM(A1)").unwrap(),
+            Session::new("2026-12-22", "Sajid", "Mithila", 10, "-1 bug left").unwrap(),
+        ];
+        assert_eq!(
+            parse_sessions_csv(&render_csv(&sessions)).unwrap(),
+            sessions
+        );
+    }
+
+    #[test]
+    fn csv_import_takes_any_column_order_and_reports_every_bad_line() {
+        let text = "\u{feff}Summary,Minutes,Navigator,Driver,Date\n\
+                    \"Multi\nline? no\",30,B,A,2026-12-21\n\
+                    Fine,15,D,C,2026-12-22\n";
+        // A newline inside quotes is kept, then rejected by the normal
+        // summary validation, with the line the row started on.
+        let error = parse_sessions_csv(text).unwrap_err();
+        assert!(error.contains("line 2: summary cannot contain tabs or newlines"));
+
+        let text = "summary,minutes,navigator,driver,date\nFine,15,D,C,2026-12-22\r\n\nOK,5,B,A,2026-12-23";
+        let sessions = parse_sessions_csv(text).unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].driver, "C");
+        assert!(sessions[1].tags.is_empty());
+
+        let bad =
+            "date,driver,navigator,minutes,summary\n2026-02-30,A,B,5,x\n2026-12-21,A,B,lots,y\n";
+        let error = parse_sessions_csv(bad).unwrap_err();
+        assert!(error.contains("line 2: invalid calendar date"));
+        assert!(error.contains("line 3: invalid minutes value"));
+
+        assert!(parse_sessions_csv("date,driver,minutes,summary\n").is_err());
+        assert!(parse_sessions_csv("").is_err());
+        assert!(parse_sessions_csv("date\n\"open").is_err());
+    }
+
+    #[test]
+    fn import_skips_sessions_already_in_the_log() {
+        let path = scratch_file("import");
+        let first = Session::new("2026-12-19", "A", "B", 30, "First").unwrap();
+        let second = Session::new("2026-12-20", "C", "D", 40, "Second").unwrap();
+        save_sessions(&path, std::slice::from_ref(&first)).unwrap();
+
+        let incoming = vec![first.clone(), second.clone(), second.clone()];
+        assert_eq!(import_sessions(&path, incoming).unwrap(), (1, 2));
+        assert_eq!(load_sessions(&path).unwrap(), vec![first, second]);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]
