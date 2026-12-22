@@ -4,8 +4,8 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration, init_file,
-    load_sessions, render_csv, render_json, render_list, render_report, today_utc, update_session,
-    Session, SessionFilter,
+    load_sessions, render_csv, render_json, render_list, render_report, today_local,
+    update_session, Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -34,7 +34,7 @@ ADD OPTIONS:
     --navigator <name>   Person reviewing and guiding (required)
     --minutes <number>   Session length in minutes, 1-1440 (required)
     --summary <text>     What the pair worked on (required)
-    --date <YYYY-MM-DD>  Session date (default: today in UTC)
+    --date <YYYY-MM-DD>  Session date, or `today` / `yesterday` (default: today, local time)
 
 EDIT OPTIONS:
     pairlog edit <number> [--driver ..] [--navigator ..] [--minutes ..] [--summary ..] [--date ..]
@@ -183,7 +183,7 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
             "--minutes must be a number between 1 and 1440, got {minutes_raw:?}"
         ))
     })?;
-    let date = date.map(str::to_string).unwrap_or_else(today_utc);
+    let date = resolve_date(date);
     let session =
         Session::new(&date, driver, navigator, minutes, summary).map_err(CliError::Usage)?;
     append_session(path, &session).map_err(CliError::Runtime)?;
@@ -251,8 +251,9 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
         })?,
         None => current.minutes,
     };
+    let date = date.map(|value| resolve_date(Some(value)));
     let updated = Session::new(
-        date.unwrap_or(&current.date),
+        date.as_deref().unwrap_or(&current.date),
         driver.unwrap_or(&current.driver),
         navigator.unwrap_or(&current.navigator),
         minutes,
@@ -301,6 +302,19 @@ fn command_delete(options: &[String], path: &Path) -> Result<String, CliError> {
         removed.driver,
         removed.navigator
     ))
+}
+
+/// Turn a `--date` value into `YYYY-MM-DD`. Accepts `today` and `yesterday` in
+/// local time; anything else is passed through for `Session::new` to validate.
+fn resolve_date(raw: Option<&str>) -> String {
+    match raw
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("today") => today_local(),
+        Some("yesterday") => pairlog::yesterday_local(),
+        Some(_) => raw.unwrap_or_default().trim().to_string(),
+    }
 }
 
 fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<String, CliError> {

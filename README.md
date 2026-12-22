@@ -52,6 +52,8 @@ Try the report with the sample data:
 cargo run -- report --file examples/sessions.tsv
 ```
 
+New sessions default to today's date in your computer's time zone. `--date yesterday` works too, for a session you forgot to log.
+
 CLI sessions are stored in `.pairlog/sessions.tsv` by default. The desktop app stores its data in the system app-data folder; the current path is shown in the top-right corner of the window.
 
 ## Project layout
