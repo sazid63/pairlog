@@ -77,7 +77,9 @@ CLI sessions are stored in `.pairlog/sessions.tsv` by default. The desktop app s
 
 ```text
 .
-|-- src/, tests/       # CLI library and command-line binary
+|-- src/               # Library modules (session, dates, filter, stats,
+|                      #   render, export, store) and the CLI in main.rs
+|-- tests/             # End-to-end CLI tests
 |-- src-tauri/         # Tauri desktop shell and Rust commands
 |-- ui/                # Desktop interface (HTML, CSS, JavaScript)
 |-- examples/          # Sample sessions and a generated report

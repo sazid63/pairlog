@@ -14,6 +14,13 @@ Notes on how Sajid likes PairLog worked on. Read this before changing the repo, 
 - Each commit credits the people who worked on it with `Co-authored-by:` trailers (see CONTRIBUTING.md).
 - Run the checks from CONTRIBUTING.md before pushing. CI runs the same checks on Linux and Windows, plus the desktop crate on Linux.
 
+## Where code lives
+
+- `src/session.rs`: the `Session` type, validation, tags, the TSV row format.
+- `src/dates.rs`: date checks and day arithmetic. `src/filter.rs`: `SessionFilter`.
+- `src/stats.rs`: totals. `src/render.rs`: list, stats, and report text. `src/export.rs`: CSV and JSON.
+- `src/store.rs`: reading and writing the log file. `src/tests.rs`: library unit tests.
+
 ## Product rules
 
 - Data stays in one local `sessions.tsv`. No accounts, no sync, no network calls.
