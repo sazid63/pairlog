@@ -12,7 +12,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 - Filter the session log by person and by date range.
 - Fix a typo or wrong time in a session (Edit in the app, or `pairlog edit <number> --minutes 50`).
 - Delete a session logged by mistake (two clicks in the app, or `pairlog delete <number>`).
-- Copy a Markdown report for a standup note or pull request.
+- Copy a Markdown report for a standup note or pull request, including how evenly each person drove and navigated.
 - Export sessions as CSV for a spreadsheet or JSON for other tools (`pairlog export --format csv`).
 - Store everything locally in `sessions.tsv`.
 

@@ -9,6 +9,13 @@
 |---|---:|---:|
 | Mithila Islam + Sajid Hossain | 5 | 170 |
 
+## Driving balance
+
+| Person | Drove | Navigated | Driving share |
+|---|---:|---:|---:|
+| Mithila Islam | 1h 40m | 1h 10m | 59% |
+| Sajid Hossain | 1h 10m | 1h 40m | 41% |
+
 ## Sessions
 
 | Date | Driver | Navigator | Minutes | Summary |
