@@ -29,6 +29,20 @@ cargo tauri build
 
 On Windows the built executable is under `target/release/pairlog-app.exe`.
 
+## Make a release
+
+1. Bump `version` in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (for example to `0.2.0`) and merge that.
+2. Tag the merge commit and push the tag:
+
+   ```sh
+   git tag v0.2.0
+   git push origin v0.2.0
+   ```
+
+3. The Release workflow builds Windows, macOS (Apple silicon and Intel), and Linux installers and attaches them to a draft release. Open the draft on GitHub, check it, and press **Publish release**.
+
+The workflow stops early if the tag doesn't match both version numbers.
+
 ## Run the CLI
 
 The repository also keeps a small command-line version in the root crate:
