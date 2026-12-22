@@ -78,6 +78,7 @@
                     id="driver"
                     name="driver"
                     type="text"
+                    list="peopleList"
                     maxlength="60"
                     placeholder="e.g. Mithila Islam"
                     autocomplete="off"
@@ -90,6 +91,7 @@
                     id="navigator"
                     name="navigator"
                     type="text"
+                    list="peopleList"
                     maxlength="60"
                     placeholder="e.g. Sajid Hossain"
                     autocomplete="off"
@@ -97,6 +99,11 @@
                   />
                 </label>
               </div>
+
+              <datalist id="peopleList"></datalist>
+              <button class="swap-button" id="swapPeople" type="button">
+                Swap driver and navigator
+              </button>
 
               <div class="field-grid field-grid--compact">
                 <label class="field">
