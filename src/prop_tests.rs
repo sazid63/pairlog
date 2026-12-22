@@ -205,3 +205,13 @@ fn prop_day_numbers_round_trip() {
         );
     }
 }
+
+#[test]
+fn prop_every_formatted_length_parses_back() {
+    // Exhaustive rather than random: there are only 1,440 valid lengths.
+    for minutes in 1..=1_440 {
+        let shown = format_duration(minutes);
+        assert_eq!(parse_duration(&shown), Ok(minutes), "{shown}");
+        assert_eq!(parse_duration(&minutes.to_string()), Ok(minutes));
+    }
+}

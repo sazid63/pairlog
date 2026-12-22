@@ -737,3 +737,38 @@ fn adding_the_same_session_twice_prints_a_note() {
     );
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn minutes_accept_hours_and_minutes() {
+    let file = scratch_path("duration");
+    let file_arg = file.to_str().unwrap();
+    let added = run(&[
+        "--file",
+        file_arg,
+        "add",
+        "--driver",
+        "Sajid",
+        "--navigator",
+        "Mithila",
+        "--minutes",
+        "1h30m",
+        "--summary",
+        "Long one",
+        "--date",
+        "2026-12-20",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+    assert!(String::from_utf8_lossy(&added.stdout).contains("Logged 1h 30m session"));
+
+    let edited = run(&["--file", file_arg, "edit", "1", "--minutes", "1:45"]);
+    assert!(edited.status.success(), "{edited:?}");
+    let csv =
+        String::from_utf8_lossy(&run(&["--file", file_arg, "export", "--format", "csv"]).stdout)
+            .to_string();
+    assert!(csv.contains(",105,"), "{csv}");
+
+    let bad = run(&["--file", file_arg, "edit", "1", "--minutes", "a while"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("1h30m"));
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
