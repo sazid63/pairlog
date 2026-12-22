@@ -43,6 +43,11 @@ const elements = {
   logWarning: document.getElementById("logWarning"),
   logWarningTitle: document.getElementById("logWarningTitle"),
   logWarningList: document.getElementById("logWarningList"),
+  timerBar: document.getElementById("timerBar"),
+  timerText: document.getElementById("timerText"),
+  startTimer: document.getElementById("startTimer"),
+  stopTimer: document.getElementById("stopTimer"),
+  discardTimer: document.getElementById("discardTimer"),
 };
 
 const state = {
@@ -56,6 +61,8 @@ const state = {
   filterTimer: null,
   pendingDelete: null,
   editing: null,
+  timer: null,
+  timerTick: null,
 };
 
 function localToday() {
@@ -98,6 +105,104 @@ async function removeRepeat(saved) {
     showToast("Removed the repeat.");
   } catch (error) {
     showToast(`Could not remove it: ${error}`);
+  }
+}
+
+// Timer: the running timer lives next to the log, so one started with
+// `pairlog start` in a terminal shows up here too.
+const TIMER_IDLE_TEXT = "Pairing right now? Fill in the two names and start a timer.";
+
+function formatClock(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  const pad = (value) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
+}
+
+function renderTimer() {
+  const timer = state.timer;
+  window.clearInterval(state.timerTick);
+  elements.timerBar.classList.toggle("is-running", Boolean(timer));
+  elements.startTimer.hidden = Boolean(timer);
+  elements.stopTimer.hidden = !timer;
+  elements.discardTimer.hidden = !timer;
+  if (!timer) {
+    elements.timerText.textContent = TIMER_IDLE_TEXT;
+    return;
+  }
+  const update = () => {
+    const elapsed = Date.now() / 1000 - timer.started_at;
+    elements.timerText.textContent = `${formatClock(elapsed)} running: ${timer.driver} driving, ${timer.navigator} navigating`;
+  };
+  update();
+  state.timerTick = window.setInterval(update, 1000);
+}
+
+async function loadTimer() {
+  try {
+    state.timer = await invoke("timer_status");
+  } catch (error) {
+    state.timer = null;
+    showToast(`Could not read the timer: ${error}`);
+  }
+  renderTimer();
+}
+
+async function startTimer() {
+  clearFormError();
+  const driver = elements.driver.value.trim();
+  const navigatorName = elements.navigator.value.trim();
+  if (!driver || !navigatorName) {
+    showFormError("Fill in the driver and navigator, then start the timer.");
+    return;
+  }
+  try {
+    state.timer = await invoke("timer_start", {
+      driver,
+      navigator: navigatorName,
+      summary: elements.summary.value.trim(),
+      tags: elements.tags.value.trim(),
+    });
+    renderTimer();
+    showToast("Timer started. Press Stop and log when you're done.");
+  } catch (error) {
+    showFormError(String(error));
+    await loadTimer();
+  }
+}
+
+async function stopTimer() {
+  clearFormError();
+  const summary = elements.summary.value.trim();
+  if (!summary && !(state.timer && state.timer.summary)) {
+    showFormError("Write what you worked on, then press Stop and log.");
+    elements.summary.focus();
+    return;
+  }
+  try {
+    const saved = await invoke("timer_stop", { summary, tags: elements.tags.value.trim() });
+    state.timer = null;
+    renderTimer();
+    elements.summary.value = "";
+    elements.minutes.value = "";
+    await loadData();
+    showToast(`Logged a ${formatDuration(saved.minutes)} session.`);
+  } catch (error) {
+    showFormError(String(error));
+    await loadTimer();
+  }
+}
+
+async function discardTimer() {
+  try {
+    await invoke("timer_discard");
+    state.timer = null;
+    renderTimer();
+    showToast("Timer discarded. Nothing was logged.");
+  } catch (error) {
+    showToast(`Could not discard the timer: ${error}`);
   }
 }
 
@@ -748,8 +853,13 @@ async function init() {
     option.addEventListener("change", handleFormatChange);
   }
   elements.refreshReport.addEventListener("click", refreshReport);
+  elements.startTimer.addEventListener("click", startTimer);
+  elements.stopTimer.addEventListener("click", stopTimer);
+  elements.discardTimer.addEventListener("click", discardTimer);
+  // Pick up a timer started or stopped in a terminal while the window was away.
+  window.addEventListener("focus", loadTimer);
 
-  await loadData();
+  await Promise.all([loadData(), loadTimer()]);
 }
 
 init();

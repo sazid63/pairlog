@@ -70,6 +70,19 @@
               <button class="ghost-button" id="cancelEdit" type="button" hidden>Cancel edit</button>
             </div>
 
+            <div class="timer-bar" id="timerBar">
+              <p class="timer-text" id="timerText" aria-live="polite">
+                Pairing right now? Fill in the two names and start a timer.
+              </p>
+              <div class="timer-actions">
+                <button class="ghost-button" id="startTimer" type="button">Start timer</button>
+                <button class="ghost-button timer-stop" id="stopTimer" type="button" hidden>
+                  Stop and log
+                </button>
+                <button class="ghost-button" id="discardTimer" type="button" hidden>Discard</button>
+              </div>
+            </div>
+
             <form id="sessionForm" novalidate>
               <div class="field-grid">
                 <label class="field">
