@@ -128,3 +128,51 @@ fn init_is_idempotent_and_empty_report_is_clear() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn delete_removes_a_session_by_its_list_number() {
+    let file = scratch_path("delete");
+    let file_arg = file.to_str().unwrap();
+
+    for (driver, navigator, summary) in [
+        ("Mithila Islam", "Sajid Hossain", "Kept first"),
+        ("Sajid Hossain", "Mithila Islam", "Logged by mistake"),
+        ("Mithila Islam", "Sajid Hossain", "Kept last"),
+    ] {
+        let added = run(&[
+            "add",
+            "--file",
+            file_arg,
+            "--date",
+            "2026-12-21",
+            "--driver",
+            driver,
+            "--navigator",
+            navigator,
+            "--minutes",
+            "30",
+            "--summary",
+            summary,
+        ]);
+        assert!(added.status.success(), "{added:?}");
+    }
+
+    let deleted = run(&["delete", "--file", file_arg, "2"]);
+    assert!(deleted.status.success(), "{deleted:?}");
+    assert!(String::from_utf8_lossy(&deleted.stdout).contains("Deleted session #2"));
+
+    let list = run(&["list", "--file", file_arg]);
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list_stdout.contains("Kept first"));
+    assert!(list_stdout.contains("Kept last"));
+    assert!(!list_stdout.contains("Logged by mistake"));
+
+    let missing = run(&["delete", "--file", file_arg, "9"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("no session #9"));
+
+    let not_a_number = run(&["delete", "--file", file_arg, "two"]);
+    assert_eq!(not_a_number.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

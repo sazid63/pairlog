@@ -35,6 +35,7 @@ const state = {
   sessions: [],
   toastTimer: null,
   filterTimer: null,
+  pendingDelete: null,
 };
 
 function localToday() {
@@ -115,6 +116,62 @@ function personCell(name, className) {
   return cell;
 }
 
+function actionCell(session) {
+  const cell = document.createElement("td");
+  cell.className = "action-cell";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "row-delete";
+  button.textContent = "Delete";
+  button.setAttribute("aria-label", `Delete session from ${session.date}: ${session.summary}`);
+  button.addEventListener("click", () => handleDelete(session, button));
+  cell.append(button);
+  return cell;
+}
+
+function resetPendingDelete() {
+  if (!state.pendingDelete) return;
+  window.clearTimeout(state.pendingDelete.timer);
+  const { button } = state.pendingDelete;
+  button.classList.remove("is-confirming");
+  button.textContent = "Delete";
+  state.pendingDelete = null;
+}
+
+// Deleting takes two clicks: the first arms the button, the second deletes.
+// The button disarms itself after a few seconds so a stray click is harmless.
+async function handleDelete(session, button) {
+  if (!state.pendingDelete || state.pendingDelete.button !== button) {
+    resetPendingDelete();
+    button.classList.add("is-confirming");
+    button.textContent = "Confirm";
+    state.pendingDelete = {
+      button,
+      timer: window.setTimeout(resetPendingDelete, 4000),
+    };
+    return;
+  }
+
+  resetPendingDelete();
+  button.disabled = true;
+  try {
+    await invoke("remove_session", {
+      number: session.number,
+      date: session.date,
+      driver: session.driver,
+      navigator: session.navigator,
+      minutes: session.minutes,
+      summary: session.summary,
+    });
+    await loadData();
+    showToast("Session deleted.");
+  } catch (error) {
+    button.disabled = false;
+    showToast(`Could not delete: ${error}`);
+    await loadData();
+  }
+}
+
 function renderStats(sessions) {
   elements.statSessions.textContent = String(sessions.length);
   elements.statTime.textContent = formatDuration(
@@ -132,6 +189,7 @@ function renderStats(sessions) {
 }
 
 function renderTable(sessions) {
+  resetPendingDelete();
   elements.sessionRows.replaceChildren();
 
   const filtered = Boolean(state.filter.trim());
@@ -168,6 +226,7 @@ function renderTable(sessions) {
         personCell(session.navigator, "navigator-cell"),
         minutesCell,
         summaryCell,
+        actionCell(session),
       );
       elements.sessionRows.append(row);
     }

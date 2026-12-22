@@ -194,6 +194,17 @@ pub fn filter_by_person(sessions: &[Session], person: Option<&str>) -> Vec<Sessi
         .collect()
 }
 
+/// Like [`filter_by_person`], but keeps each session's 1-based position in the
+/// full log. That number is what `list` shows and what `delete` takes.
+pub fn filter_numbered(sessions: &[Session], person: Option<&str>) -> Vec<(usize, Session)> {
+    sessions
+        .iter()
+        .enumerate()
+        .filter(|(_, session)| person.map(|name| session.involves(name)).unwrap_or(true))
+        .map(|(index, session)| (index + 1, session.clone()))
+        .collect()
+}
+
 /// Compute totals across a set of sessions.
 pub fn summarize(sessions: &[Session]) -> Stats {
     let total_minutes = sessions.iter().map(|session| session.minutes).sum();
@@ -231,16 +242,20 @@ pub fn summarize(sessions: &[Session]) -> Stats {
 }
 
 /// Render a plain-text table for the `list` command.
-pub fn render_list(sessions: &[Session]) -> String {
-    if sessions.is_empty() {
+///
+/// Each row carries its 1-based number in the log, so filtered lists still show
+/// the number to pass to `delete`.
+pub fn render_list(rows: &[(usize, Session)]) -> String {
+    if rows.is_empty() {
         return "No sessions logged yet.".to_string();
     }
 
-    let headings = ["DATE", "DRIVER", "NAVIGATOR", "MIN", "SUMMARY"];
-    let mut rows: Vec<[String; 5]> = sessions
+    let headings = ["#", "DATE", "DRIVER", "NAVIGATOR", "MIN", "SUMMARY"];
+    let cells: Vec<[String; 6]> = rows
         .iter()
-        .map(|session| {
+        .map(|(number, session)| {
             [
+                number.to_string(),
                 session.date.clone(),
                 session.driver.clone(),
                 session.navigator.clone(),
@@ -250,11 +265,11 @@ pub fn render_list(sessions: &[Session]) -> String {
         })
         .collect();
 
-    let mut widths = [0usize; 5];
+    let mut widths = [0usize; 6];
     for (index, heading) in headings.iter().enumerate() {
         widths[index] = heading.chars().count();
     }
-    for row in &rows {
+    for row in &cells {
         for (index, cell) in row.iter().enumerate() {
             widths[index] = widths[index].max(cell.chars().count());
         }
@@ -263,17 +278,18 @@ pub fn render_list(sessions: &[Session]) -> String {
     let mut output = String::new();
     output.push_str(&format_row(&headings.map(String::from), &widths));
     output.push('\n');
-    for row in rows.drain(..) {
-        output.push_str(&format_row(&row, &widths));
+    for row in &cells {
+        output.push_str(&format_row(row, &widths));
         output.push('\n');
     }
     output.trim_end().to_string()
 }
 
-fn format_row(cells: &[String; 5], widths: &[usize; 5]) -> String {
+fn format_row(cells: &[String; 6], widths: &[usize; 6]) -> String {
+    const RIGHT_ALIGNED: [usize; 2] = [0, 4];
     let mut output = String::new();
     for (index, cell) in cells.iter().enumerate() {
-        if index == 3 {
+        if RIGHT_ALIGNED.contains(&index) {
             let _ = write!(&mut output, "{:>width$}", cell, width = widths[index]);
         } else {
             let _ = write!(&mut output, "{:<width$}", cell, width = widths[index]);
@@ -282,7 +298,7 @@ fn format_row(cells: &[String; 5], widths: &[usize; 5]) -> String {
             output.push_str("  ");
         }
     }
-    output
+    output.trim_end().to_string()
 }
 
 /// Render a Markdown report suitable for a PR description, standup note, or README.
@@ -383,6 +399,66 @@ pub fn append_session(path: &Path, session: &Session) -> Result<(), String> {
     }
     writeln!(file, "{}", session.to_tsv())
         .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
+/// Replace the whole log with `sessions`.
+///
+/// The new contents go to a temporary file next to the log first and are then
+/// renamed over it, so a crash or full disk never leaves a half-written log.
+pub fn save_sessions(path: &Path, sessions: &[Session]) -> Result<(), String> {
+    ensure_parent(path)?;
+    let mut text = String::with_capacity(64 * (sessions.len() + 1));
+    text.push_str(HEADER);
+    text.push('\n');
+    for session in sessions {
+        text.push_str(&session.to_tsv());
+        text.push('\n');
+    }
+
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("not a file path: {}", path.display()))?;
+    let mut temp_name = file_name.to_os_string();
+    temp_name.push(".tmp");
+    let temp_path = path.with_file_name(temp_name);
+
+    fs::write(&temp_path, text)
+        .map_err(|error| format!("failed to write {}: {error}", temp_path.display()))?;
+    fs::rename(&temp_path, path).map_err(|error| {
+        let _ = fs::remove_file(&temp_path);
+        format!("failed to replace {}: {error}", path.display())
+    })
+}
+
+/// Remove the session at 1-based `number`, as shown by `list`, and return it.
+///
+/// When `expected` is given, the session at that position must match it. The
+/// desktop app uses this so a stale view can never delete the wrong row.
+pub fn delete_session(
+    path: &Path,
+    number: usize,
+    expected: Option<&Session>,
+) -> Result<Session, String> {
+    let mut sessions = load_sessions(path)?;
+    if number == 0 || number > sessions.len() {
+        return Err(format!(
+            "there is no session #{number}; the log has {} {}",
+            sessions.len(),
+            if sessions.len() == 1 {
+                "session"
+            } else {
+                "sessions"
+            }
+        ));
+    }
+    if let Some(expected) = expected {
+        if &sessions[number - 1] != expected {
+            return Err("the log changed since it was loaded; refresh and try again".to_string());
+        }
+    }
+    let removed = sessions.remove(number - 1);
+    save_sessions(path, &sessions)?;
+    Ok(removed)
 }
 
 /// Create an empty data file with its header. Returns `false` if a non-empty file already exists.
@@ -553,6 +629,61 @@ mod tests {
     fn empty_report_and_list_are_friendly() {
         assert!(render_report(&[]).contains("No sessions logged yet."));
         assert_eq!(render_list(&[]), "No sessions logged yet.");
+    }
+
+    fn scratch_file(name: &str) -> std::path::PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("pairlog-unit-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        directory.join("sessions.tsv")
+    }
+
+    #[test]
+    fn filtered_list_keeps_log_numbers() {
+        let sessions = vec![
+            Session::new("2026-12-19", "A", "B", 30, "First").unwrap(),
+            Session::new("2026-12-20", "C", "D", 40, "Second").unwrap(),
+            Session::new("2026-12-21", "A", "C", 20, "Third").unwrap(),
+        ];
+        let rows = filter_numbered(&sessions, Some("a"));
+        let numbers: Vec<usize> = rows.iter().map(|(number, _)| *number).collect();
+        assert_eq!(numbers, vec![1, 3]);
+        let list = render_list(&rows);
+        assert!(list.starts_with("#  DATE"));
+        assert!(list.contains("3  2026-12-21"));
+    }
+
+    #[test]
+    fn delete_removes_one_row_and_keeps_the_rest() {
+        let path = scratch_file("delete");
+        let first = Session::new("2026-12-19", "A", "B", 30, "First").unwrap();
+        let second = Session::new("2026-12-20", "C", "D", 40, "Second").unwrap();
+        let third = Session::new("2026-12-21", "A", "C", 20, "Third").unwrap();
+        save_sessions(&path, &[first.clone(), second.clone(), third.clone()]).unwrap();
+
+        assert_eq!(delete_session(&path, 2, None).unwrap(), second);
+        assert_eq!(load_sessions(&path).unwrap(), vec![first, third]);
+        assert!(!path.with_file_name("sessions.tsv.tmp").exists());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn delete_rejects_bad_numbers_and_stale_rows() {
+        let path = scratch_file("delete-guard");
+        let only = Session::new("2026-12-19", "A", "B", 30, "Only").unwrap();
+        let other = Session::new("2026-12-19", "A", "B", 30, "Other").unwrap();
+        save_sessions(&path, std::slice::from_ref(&only)).unwrap();
+
+        assert!(delete_session(&path, 0, None).is_err());
+        assert!(delete_session(&path, 2, None).is_err());
+        assert!(delete_session(&path, 1, Some(&other)).is_err());
+        assert_eq!(load_sessions(&path).unwrap(), vec![only.clone()]);
+        assert_eq!(delete_session(&path, 1, Some(&only)).unwrap(), only);
+        assert!(load_sessions(&path).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

@@ -1,12 +1,17 @@
 use std::path::PathBuf;
 
-use pairlog::{append_session, filter_by_person, load_sessions, render_report, Session};
+use pairlog::{
+    append_session, delete_session, filter_by_person, filter_numbered, load_sessions,
+    render_report, Session,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
 /// A session sent to the desktop UI.
 #[derive(Debug, Serialize)]
 struct SessionView {
+    /// 1-based position in the log file, used to delete this row.
+    number: usize,
     date: String,
     driver: String,
     navigator: String,
@@ -14,9 +19,10 @@ struct SessionView {
     summary: String,
 }
 
-impl From<Session> for SessionView {
-    fn from(session: Session) -> Self {
+impl SessionView {
+    fn new(number: usize, session: Session) -> Self {
         Self {
+            number,
             date: session.date,
             driver: session.driver,
             navigator: session.navigator,
@@ -44,9 +50,9 @@ fn list_sessions(app: AppHandle, pair: Option<String>) -> Result<Vec<SessionView
     let path = data_path(&app)?;
     let sessions = load_sessions(&path)?;
     let pair = normalize_pair(pair);
-    Ok(filter_by_person(&sessions, pair.as_deref())
+    Ok(filter_numbered(&sessions, pair.as_deref())
         .into_iter()
-        .map(SessionView::from)
+        .map(|(number, session)| SessionView::new(number, session))
         .collect())
 }
 
@@ -62,7 +68,26 @@ fn add_session(
     let session = Session::new(&date, &driver, &navigator, minutes, &summary)?;
     let path = data_path(&app)?;
     append_session(&path, &session)?;
-    Ok(SessionView::from(session))
+    let number = load_sessions(&path)?.len();
+    Ok(SessionView::new(number, session))
+}
+
+/// Delete one row. The UI sends the row's fields too, so a log that changed on
+/// disk since the view was loaded is refused instead of losing the wrong row.
+#[tauri::command]
+fn remove_session(
+    app: AppHandle,
+    number: usize,
+    date: String,
+    driver: String,
+    navigator: String,
+    minutes: u32,
+    summary: String,
+) -> Result<(), String> {
+    let expected = Session::new(&date, &driver, &navigator, minutes, &summary)?;
+    let path = data_path(&app)?;
+    delete_session(&path, number, Some(&expected))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -84,6 +109,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_sessions,
             add_session,
+            remove_session,
             build_report,
             data_file
         ])
