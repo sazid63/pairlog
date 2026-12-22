@@ -137,9 +137,7 @@ fn ends_with_newline(path: &Path) -> Result<bool, String> {
 /// Where the copy of the log from before the last change is kept: the log's
 /// own name with `.bak` added, e.g. `sessions.tsv.bak`.
 pub fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".bak");
-    path.with_file_name(name)
+    with_suffix(path, ".bak")
 }
 
 /// Copy the log to [`backup_path`] before it changes. Every add, edit,
@@ -157,9 +155,7 @@ fn back_up_log(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     let backup = backup_path(path);
-    let mut temp_name = backup.file_name().unwrap_or_default().to_os_string();
-    temp_name.push(".tmp");
-    let temp = backup.with_file_name(temp_name);
+    let temp = with_suffix(&backup, ".tmp");
     fs::copy(path, &temp).map_err(|error| {
         let _ = fs::remove_file(&temp);
         format!("failed to back up {}: {error}", path.display())
@@ -168,6 +164,60 @@ fn back_up_log(path: &Path) -> Result<(), String> {
         let _ = fs::remove_file(&temp);
         format!("failed to write {}: {error}", backup.display())
     })
+}
+
+/// Swap the log with its backup, undoing the last change. Running it again
+/// swaps them back, so a second undo is a redo.
+///
+/// The backup is checked before anything moves: if it doesn't parse, nothing
+/// changes. Returns `(sessions now in the log, sessions before the undo)`.
+pub fn restore_backup(path: &Path) -> Result<(usize, usize), String> {
+    let backup = backup_path(path);
+    if !backup.exists() {
+        return Err(format!(
+            "there is nothing to undo yet: {} doesn't exist",
+            backup.display()
+        ));
+    }
+    let restored =
+        load_sessions(&backup).map_err(|error| format!("the backup can't be used: {error}"))?;
+    let current = load_sessions(path)?;
+
+    // Write both files to temp names first, then rename them into place, so
+    // the log is never left half-written. If the second rename fails, the
+    // log already holds the restored data and the old log is kept as .tmp.
+    let log_temp = with_suffix(path, ".undo.tmp");
+    let backup_temp = with_suffix(&backup, ".undo.tmp");
+    fs::copy(&backup, &log_temp)
+        .map_err(|error| format!("failed to write {}: {error}", log_temp.display()))?;
+    if path.exists() {
+        fs::copy(path, &backup_temp).map_err(|error| {
+            let _ = fs::remove_file(&log_temp);
+            format!("failed to write {}: {error}", backup_temp.display())
+        })?;
+    }
+    fs::rename(&log_temp, path).map_err(|error| {
+        let _ = fs::remove_file(&log_temp);
+        let _ = fs::remove_file(&backup_temp);
+        format!("failed to replace {}: {error}", path.display())
+    })?;
+    if backup_temp.exists() {
+        fs::rename(&backup_temp, &backup).map_err(|error| {
+            format!(
+                "restored the log, but failed to keep the old one as {}: {error}",
+                backup.display()
+            )
+        })?;
+    } else {
+        let _ = fs::remove_file(&backup);
+    }
+    Ok((restored.len(), current.len()))
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(suffix);
+    path.with_file_name(name)
 }
 
 /// Replace the whole log with `sessions`.
