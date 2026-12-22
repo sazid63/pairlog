@@ -4,7 +4,7 @@
   --card: #fffdf8;
   --ink: #17302b;
   --ink-soft: #40534e;
-  --muted: #687772;
+  --muted: #5b6a65; /* 4.5:1 or better on every light background */
   --line: #e2dacb;
   --line-soft: #eee8dc;
   --accent: #0f665d;
@@ -20,7 +20,7 @@
   --line-strong: #d2c7b5;
   --field: #f9f5ed;
   --field-focus: #ffffff;
-  --placeholder: #8e9a95;
+  --placeholder: #636f6a;
   --chip: #ece5d9;
   --chip-hover: #e0d7c7;
   --table: #fffefa;
@@ -994,6 +994,27 @@ td.summary-cell {
   }
 }
 
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 10;
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+[aria-invalid="true"] {
+  border-color: var(--coral);
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1225,7 +1246,7 @@ kbd {
     --glow-cool: #17302b;
     --field: #141d1a;
     --field-focus: #101815;
-    --placeholder: #6f817a;
+    --placeholder: #83958e;
     --chip: #2a3833;
     --chip-hover: #34453f;
     --table: #151f1c;

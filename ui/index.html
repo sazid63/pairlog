@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
+    <a class="skip-link" href="#sessionForm">Skip to the session form</a>
     <div class="app">
       <header class="topbar">
         <div class="brand">
@@ -84,7 +85,9 @@
             </div>
 
             <div class="timer-bar" id="timerBar">
-              <p class="timer-text" id="timerText" aria-live="polite">
+              <!-- Not a live region: it changes every second. Start and stop are
+                   announced through the toast instead. -->
+              <p class="timer-text" id="timerText">
                 Pairing right now? Fill in the two names and start a timer.
               </p>
               <div class="timer-actions">
@@ -96,7 +99,7 @@
               </div>
             </div>
 
-            <form id="sessionForm" novalidate>
+            <form id="sessionForm" tabindex="-1" novalidate>
               <div class="field-grid">
                 <label class="field">
                   <span>Driver</span>
@@ -248,6 +251,9 @@
 
             <div class="table-wrap">
               <table id="sessionTable">
+                <caption class="visually-hidden">
+                  Logged sessions. Column headers sort the table.
+                </caption>
                 <thead>
                   <tr>
                     <th scope="col" data-sort="date" aria-sort="none">
