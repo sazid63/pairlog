@@ -9,6 +9,13 @@
 |---|---:|---:|
 | Mithila Islam + Sajid Hossain | 5 | 170 |
 
+## Weekly totals
+
+| Week of | Sessions | Time |
+|---|---:|---:|
+| 2026-12-14 | 4 | 2h 25m |
+| 2026-12-21 | 1 | 25m |
+
 ## Driving balance
 
 | Person | Drove | Navigated | Driving share |
