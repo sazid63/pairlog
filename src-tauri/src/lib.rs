@@ -2,14 +2,15 @@ use std::path::PathBuf;
 
 use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
-    import_sessions, insert_session, known_people, load_sessions_lenient, now_unix, parse_duration,
-    parse_sessions_csv, read_timer, recent_weeks, render_csv, render_json, render_report,
-    render_report_summary, restore_backup, start_timer, stop_timer, today_local, update_session,
-    Session, SessionFilter, Timer,
+    import_sessions, init_file, insert_session, known_people, load_sessions_lenient, now_unix,
+    parse_duration, parse_sessions_csv, read_timer, recent_weeks, render_csv, render_json,
+    render_report, render_report_summary, restore_backup, start_timer, stop_timer, today_local,
+    update_session, Session, SessionFilter, Timer,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 /// A session sent to the desktop UI.
 #[derive(Debug, Serialize)]
@@ -468,9 +469,25 @@ fn data_file(app: AppHandle) -> Result<String, String> {
     Ok(data_path(&app)?.display().to_string())
 }
 
+/// Show the data file in the system file manager (Finder, Explorer, or the
+/// Linux file manager), with the file selected. The backup and timer files
+/// sit next to it. If nothing has been logged yet, the file is created first
+/// so there's something to show.
+///
+/// Only this one fixed path is ever opened; the page can't pass a path.
+#[tauri::command]
+fn show_data_file(app: AppHandle) -> Result<(), String> {
+    let path = data_path(&app)?;
+    init_file(&path)?;
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|error| format!("couldn't open the folder: {error}"))
+}
+
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             list_sessions,
             add_session,
@@ -480,6 +497,7 @@ pub fn run() {
             build_report,
             people,
             data_file,
+            show_data_file,
             weekly_chart,
             import_csv,
             save_report,
