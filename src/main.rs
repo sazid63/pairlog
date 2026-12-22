@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pairlog::{
-    append_session, filter_by_person, format_duration, init_file, load_sessions, render_list,
-    render_report, today_utc, Session,
+    append_session, delete_session, filter_by_person, filter_numbered, format_duration, init_file,
+    load_sessions, render_list, render_report, today_utc, Session,
 };
 
 const USAGE: &str = "\
@@ -15,7 +15,8 @@ USAGE:
 
 COMMANDS:
     add       Log a completed pairing session
-    list      Show logged sessions in a table
+    list      Show logged sessions in a table, with their numbers
+    delete    Remove a session by its number from `list`
     report    Print a Markdown summary report
     init      Create the data file without adding a session
     help      Show this help text
@@ -32,12 +33,16 @@ ADD OPTIONS:
     --summary <text>     What the pair worked on (required)
     --date <YYYY-MM-DD>  Session date (default: today in UTC)
 
+DELETE:
+    pairlog delete <number>   Remove session <number> as shown by `list`
+
 LIST / REPORT OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
 
 EXAMPLES:
     pairlog add --driver \"Mithila Islam\" --navigator \"Sajid Hossain\" --minutes 45 --summary \"Built the CLI\"
     pairlog list --pair Mithila
+    pairlog delete 3
     pairlog report --file examples/sessions.tsv
 ";
 
@@ -106,6 +111,7 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "help" => Ok(USAGE.trim_end().to_string()),
         "init" => command_init(options, &path),
         "add" => command_add(options, &path),
+        "delete" => command_delete(options, &path),
         "list" => command_view(options, &path, false),
         "report" => command_view(options, &path, true),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
@@ -171,6 +177,35 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
     ))
 }
 
+fn command_delete(options: &[String], path: &Path) -> Result<String, CliError> {
+    let raw = match options {
+        [number] => number,
+        [] => {
+            return Err(CliError::Usage(
+                "delete requires a session number".to_string(),
+            ))
+        }
+        [_, extra, ..] => {
+            return Err(CliError::Usage(format!(
+                "unexpected argument for delete: {extra}"
+            )))
+        }
+    };
+    let number = raw.parse::<usize>().map_err(|_| {
+        CliError::Usage(format!(
+            "session number must be a positive whole number, got {raw:?}"
+        ))
+    })?;
+    let removed = delete_session(path, number, None).map_err(CliError::Runtime)?;
+    Ok(format!(
+        "Deleted session #{number}: {} on {}, {} (driver) + {} (navigator).",
+        format_duration(removed.minutes),
+        removed.date,
+        removed.driver,
+        removed.navigator
+    ))
+}
+
 fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<String, CliError> {
     let mut pair = None;
     let mut index = 0;
@@ -186,11 +221,10 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
     }
 
     let sessions = load_sessions(path).map_err(CliError::Runtime)?;
-    let filtered = filter_by_person(&sessions, pair);
     if as_report {
-        Ok(render_report(&filtered))
+        Ok(render_report(&filter_by_person(&sessions, pair)))
     } else {
-        Ok(render_list(&filtered))
+        Ok(render_list(&filter_numbered(&sessions, pair)))
     }
 }
 

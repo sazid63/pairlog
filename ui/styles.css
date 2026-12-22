@@ -843,3 +843,56 @@ td.summary-cell {
     transition-duration: 0.01ms !important;
   }
 }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+td.action-cell {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.row-delete {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 140ms ease,
+    background 140ms ease,
+    color 140ms ease;
+}
+
+tbody tr:hover .row-delete,
+.row-delete:focus-visible,
+.row-delete.is-confirming {
+  opacity: 1;
+}
+
+.row-delete:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.row-delete.is-confirming {
+  border-color: var(--coral);
+  background: var(--coral-soft);
+  color: var(--coral);
+}
+
+.row-delete:disabled {
+  cursor: wait;
+  opacity: 0.5;
+}

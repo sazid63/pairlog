@@ -10,6 +10,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 
 - Add a session with driver, navigator, date, minutes, and a short summary.
 - Filter the session log by person.
+- Delete a session logged by mistake (two clicks in the app, or `pairlog delete <number>`).
 - Copy a Markdown report for a standup note or pull request.
 - Store everything locally in `sessions.tsv`.
 
@@ -51,6 +52,7 @@ The repository also keeps a small command-line version in the root crate:
 cargo run -- add --driver "Mithila Islam" --navigator "Sajid Hossain" --minutes 45 --summary "Built the session form"
 cargo run -- list
 cargo run -- report
+cargo run -- delete 2   # number from the first column of `list`
 ```
 
 Try the report with the sample data:
