@@ -29,7 +29,7 @@ COMMANDS:
     import    Add sessions from a CSV file (skips ones already logged)
     undo      Undo the last add, edit, delete, or import (run again to redo)
     init      Create the data file without adding a session
-    help      Show this help text
+    help      Show this help, or `pairlog help <command>` for one command
 
 OPTIONS:
     Every option that takes a value also accepts --option=value.
@@ -93,7 +93,148 @@ EXAMPLES:
     pairlog report --file examples/sessions.tsv
     pairlog report --since 2026-12-01 --until 2026-12-31
     pairlog export --format csv --output december.csv --since 2026-12-01
+
+Run `pairlog help <command>` (or `pairlog <command> --help`) for one command's options.
 ";
+
+// No line-continuation backslash here: it would strip the first indent.
+const FILTER_OPTIONS: &str = "    --pair <name>        Only sessions involving this name or part of a name (case-insensitive)
+    --since <YYYY-MM-DD> Only sessions on or after this date
+    --until <YYYY-MM-DD> Only sessions on or before this date
+    --tag <tag>          Only sessions with this tag";
+
+/// Detailed help for one command: `pairlog help add` or `pairlog add --help`.
+fn command_help(command: &str) -> Option<String> {
+    let text = match command {
+        "add" => "\
+pairlog add --driver <name> --navigator <name> --minutes <length> --summary <text> [options]
+
+Log a pairing session that already happened.
+
+    --driver <name>      Person at the keyboard (required)
+    --navigator <name>   Person reviewing and guiding (required)
+    --minutes <length>   45, 45m, 1h30m, 1.5h, or 1:30, up to 24h (required)
+    --summary <text>     What the pair worked on, up to 280 characters (required)
+    --tags <a,b>         Up to 5 comma-separated tags, e.g. bugfix,ui
+    --date <date>        YYYY-MM-DD, `today`, or `yesterday` (default: today, local time)
+
+If the new session matches one already logged (same date, pair, length, and
+summary), you'll get a note so you can `pairlog undo` it.
+
+Example:
+    pairlog add --driver Sajid --navigator Mithila --minutes 1h15m --summary \"Fixed export\" --tags bugfix"
+            .to_string(),
+        "start" => "\
+pairlog start --driver <name> --navigator <name> [--summary <text>] [--tags <a,b>]
+pairlog start
+
+Start timing a session that's beginning now. Names and tags are checked
+right away; the summary can wait until `stop`. One timer runs at a time.
+With no options, shows the running timer and how long it's been going."
+            .to_string(),
+        "stop" => "\
+pairlog stop [--summary <text>] [--tags <a,b>]
+pairlog stop --discard
+
+Stop the timer and log the session with its real length, dated the day it
+started. --summary and --tags replace what was given at start; --summary
+is required if start had none. --discard throws the timer away."
+            .to_string(),
+        "list" => format!(
+            "\
+pairlog list [filters] [--json]
+
+Show logged sessions in a table. The # column is the number that `edit`
+and `delete` take, and it stays the same when filters hide other rows.
+
+{FILTER_OPTIONS}
+    --json               Print the rows as JSON, each with its \"number\""
+        ),
+        "edit" => "\
+pairlog edit <number> [--driver ..] [--navigator ..] [--minutes ..] [--summary ..] [--date ..] [--tags ..]
+
+Change one session. Only the options you pass change; the rest stay as
+they are. `--tags \"\"` clears the tags. Find the number with `pairlog list`.
+
+Example:
+    pairlog edit 3 --minutes 50 --tags bugfix,cli"
+            .to_string(),
+        "delete" => "\
+pairlog delete <number>
+
+Remove one session, by the number `pairlog list` shows. `pairlog undo`
+brings it back."
+            .to_string(),
+        "report" => format!(
+            "\
+pairlog report [filters]
+
+Print a Markdown report: totals, pairs, driving balance, tags, weekly
+totals, and every session oldest first.
+
+{FILTER_OPTIONS}"
+        ),
+        "stats" => format!(
+            "\
+pairlog stats [filters]
+
+Print the headline numbers: sessions, time, days, longest streak, driving
+balance, and time per pair.
+
+{FILTER_OPTIONS}"
+        ),
+        "export" => format!(
+            "\
+pairlog export --format <csv|json> [--output <path> [--force]] [filters]
+
+Print sessions as CSV or JSON, or save them to a file. --output won't
+replace an existing file unless you add --force. CSV cells that a
+spreadsheet would run as a formula start with a quote.
+
+{FILTER_OPTIONS}"
+        ),
+        "import" => "\
+pairlog import <file.csv> [--dry-run]
+
+Add sessions from a CSV file. The header must name date, driver,
+navigator, minutes, and summary (tags is optional, any order). Sessions
+already in the log are skipped. If any row is bad, nothing is added and
+every bad line is listed. --dry-run shows what would happen."
+            .to_string(),
+        "undo" => "\
+pairlog undo
+
+Put back the log from before the last add, edit, delete, import, or stop.
+Only one step is kept, and running undo again redoes it."
+            .to_string(),
+        "init" => "\
+pairlog init
+
+Create the data file with its header, without adding a session. Does
+nothing if the file already has data."
+            .to_string(),
+        "help" => "\
+pairlog help [command]
+
+Show the overview, or the details for one command."
+            .to_string(),
+        _ => return None,
+    };
+    Some(format!(
+        "{text}\n\nEvery command also takes --file <path> (default: .pairlog/sessions.tsv, or $PAIRLOG_FILE)."
+    ))
+}
+
+fn help_text(topic: Option<&str>) -> Result<String, CliError> {
+    match topic {
+        None => Ok(USAGE.trim_end().to_string()),
+        Some(name) => command_help(name).ok_or_else(|| {
+            CliError::Usage(format!(
+                "there's no command called {name:?}; `pairlog help` lists them"
+            ))
+        }),
+    }
+}
 
 enum CliError {
     Usage(String),
@@ -169,9 +310,6 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         return Err(CliError::Usage("missing command".to_string()));
     }
     let (args, wants_help) = normalize_args(args);
-    if wants_help {
-        return Ok(USAGE.trim_end().to_string());
-    }
     if args.len() == 1 && (args[0] == "-V" || args[0] == "--version") {
         return Ok(format!("pairlog {}", env!("CARGO_PKG_VERSION")));
     }
@@ -199,6 +337,15 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         }
     }
 
+    if wants_help {
+        // `pairlog add --help` shows add's help; `pairlog --help` the overview.
+        let topic = positional.iter().find(|arg| !arg.starts_with('-'));
+        return match topic.map(String::as_str) {
+            Some(name) if command_help(name).is_some() => help_text(Some(name)),
+            _ => help_text(None),
+        };
+    }
+
     let command = positional
         .first()
         .ok_or_else(|| CliError::Usage("missing command".to_string()))?
@@ -209,7 +356,13 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         .unwrap_or_else(|| PathBuf::from(".pairlog/sessions.tsv"));
 
     match command {
-        "help" => Ok(USAGE.trim_end().to_string()),
+        "help" => match options {
+            [] => help_text(None),
+            [topic] => help_text(Some(topic)),
+            [_, extra, ..] => Err(CliError::Usage(format!(
+                "unexpected argument for help: {extra}"
+            ))),
+        },
         "init" => command_init(options, &path),
         "add" => command_add(options, &path),
         "start" => command_start(options, &path),
@@ -743,6 +896,26 @@ fn take_option<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
+    use super::command_help;
+
+    #[test]
+    fn every_listed_command_has_its_own_help() {
+        let commands = super::USAGE
+            .split("COMMANDS:")
+            .nth(1)
+            .and_then(|rest| rest.split("\n\n").next())
+            .unwrap();
+        let names: Vec<&str> = commands
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        assert!(names.len() >= 13, "{names:?}");
+        for name in names {
+            let help = command_help(name).unwrap_or_else(|| panic!("no help for {name}"));
+            assert!(help.starts_with(&format!("pairlog {name}")), "{name}");
+        }
+    }
+
     use super::normalize_args;
 
     fn normalize(args: &[&str]) -> (Vec<String>, bool) {

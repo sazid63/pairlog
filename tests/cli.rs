@@ -847,3 +847,19 @@ fn list_json_keeps_log_numbers_through_filters() {
     assert_eq!(stats.status.code(), Some(2));
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn help_for_one_command() {
+    for args in [&["help", "export"][..], &["export", "--help"][..]] {
+        let output = run(args);
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.starts_with("pairlog export --format"), "{stdout}");
+        assert!(stdout.contains("--force") && !stdout.contains("COMMANDS:"));
+    }
+    let overview = run(&["--help"]);
+    assert!(String::from_utf8_lossy(&overview.stdout).contains("COMMANDS:"));
+    let unknown = run(&["help", "exprot"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("\"exprot\""));
+}
