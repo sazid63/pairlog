@@ -170,14 +170,33 @@ fn csv_cell(value: &str) -> String {
 
 /// Render sessions as a pretty-printed JSON array of objects.
 pub fn render_json(sessions: &[Session]) -> String {
-    if sessions.is_empty() {
+    write_json(sessions.iter().map(|session| (None, session)))
+}
+
+/// Like [`render_json`], but each object also has `"number"`, the session's
+/// 1-based position in the log, for passing to `edit` or `delete`. Used by
+/// `list --json`.
+pub fn render_json_numbered(rows: &[(usize, Session)]) -> String {
+    write_json(
+        rows.iter()
+            .map(|(number, session)| (Some(*number), session)),
+    )
+}
+
+fn write_json<'a>(rows: impl ExactSizeIterator<Item = (Option<usize>, &'a Session)>) -> String {
+    let count = rows.len();
+    if count == 0 {
         return "[]\n".to_string();
     }
     let mut output = String::from("[\n");
-    for (index, session) in sessions.iter().enumerate() {
+    for (index, (number, session)) in rows.enumerate() {
+        output.push_str("  {\n");
+        if let Some(number) = number {
+            let _ = writeln!(&mut output, "    \"number\": {number},");
+        }
         let _ = write!(
             &mut output,
-            "  {{\n    \"date\": {},\n    \"driver\": {},\n    \"navigator\": {},\n    \"minutes\": {},\n    \"summary\": {},\n    \"tags\": [{}]\n  }}",
+            "    \"date\": {},\n    \"driver\": {},\n    \"navigator\": {},\n    \"minutes\": {},\n    \"summary\": {},\n    \"tags\": [{}]\n  }}",
             json_string(&session.date),
             json_string(&session.driver),
             json_string(&session.navigator),
@@ -190,11 +209,7 @@ pub fn render_json(sessions: &[Session]) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
-        output.push_str(if index + 1 < sessions.len() {
-            ",\n"
-        } else {
-            "\n"
-        });
+        output.push_str(if index + 1 < count { ",\n" } else { "\n" });
     }
     output.push_str("]\n");
     output
