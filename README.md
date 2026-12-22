@@ -57,6 +57,7 @@ cargo run -- add --driver "Mithila Islam" --navigator "Sajid Hossain" --minutes 
 cargo run -- list
 cargo run -- report
 cargo run -- report --since 2026-12-01 --until 2026-12-31   # one month
+cargo run -- stats    # totals, streak, and driving balance at a glance
 cargo run -- export --format csv --output sessions.csv
 cargo run -- edit 2 --summary "Fixed the parser"   # only the fields you pass change
 cargo run -- delete 2   # number from the first column of `list`

@@ -625,3 +625,21 @@ fn options_accept_equals_form() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn stats_prints_the_headline_numbers() {
+    let stats = run(&["stats", "--file", "examples/sessions.tsv"]);
+    assert!(stats.status.success(), "{stats:?}");
+    let stdout = String::from_utf8_lossy(&stats.stdout);
+    assert!(stdout.starts_with("5 sessions over 3 days, 2026-12-19 to 2026-12-21"));
+    assert!(stdout.contains("Longest streak: 3 days in a row"));
+    assert!(stdout.contains("59% driving"));
+
+    let filtered = run(&[
+        "stats",
+        "--file",
+        "examples/sessions.tsv",
+        "--since=2026-12-21",
+    ]);
+    assert!(String::from_utf8_lossy(&filtered.stdout).starts_with("1 session over 1 day"));
+}
