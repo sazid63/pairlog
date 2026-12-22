@@ -24,6 +24,30 @@ pub struct Stats {
     pub sessions: usize,
     pub total_minutes: u32,
     pub pairs: Vec<PairTotal>,
+    pub people: Vec<PersonTotal>,
+}
+
+/// Driving and navigating time for one person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersonTotal {
+    pub name: String,
+    pub driver_minutes: u32,
+    pub navigator_minutes: u32,
+}
+
+impl PersonTotal {
+    pub fn total_minutes(&self) -> u32 {
+        self.driver_minutes + self.navigator_minutes
+    }
+
+    /// Share of this person's time spent driving, rounded to a whole percent.
+    pub fn driving_percent(&self) -> u32 {
+        let total = self.total_minutes();
+        if total == 0 {
+            return 0;
+        }
+        ((u64::from(self.driver_minutes) * 100 + u64::from(total) / 2) / u64::from(total)) as u32
+    }
 }
 
 /// Totals for one unordered pair of people.
@@ -294,10 +318,37 @@ pub fn summarize(sessions: &[Session]) -> Stats {
             .then_with(|| left.pair.to_lowercase().cmp(&right.pair.to_lowercase()))
     });
 
+    // People are matched case-insensitively and keep the first spelling seen.
+    let mut people: BTreeMap<String, PersonTotal> = BTreeMap::new();
+    for session in sessions {
+        for (name, driving) in [(&session.driver, true), (&session.navigator, false)] {
+            let entry = people
+                .entry(name.to_lowercase())
+                .or_insert_with(|| PersonTotal {
+                    name: name.clone(),
+                    driver_minutes: 0,
+                    navigator_minutes: 0,
+                });
+            if driving {
+                entry.driver_minutes += session.minutes;
+            } else {
+                entry.navigator_minutes += session.minutes;
+            }
+        }
+    }
+    let mut people: Vec<PersonTotal> = people.into_values().collect();
+    people.sort_by(|left, right| {
+        right
+            .total_minutes()
+            .cmp(&left.total_minutes())
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+
     Stats {
         sessions: sessions.len(),
         total_minutes,
         pairs,
+        people,
     }
 }
 
@@ -387,6 +438,23 @@ pub fn render_report(sessions: &[Session]) -> String {
             escape_markdown_cell(&pair.pair),
             pair.sessions,
             pair.minutes
+        );
+    }
+
+    let _ = writeln!(&mut output, "\n## Driving balance\n");
+    let _ = writeln!(
+        &mut output,
+        "| Person | Drove | Navigated | Driving share |"
+    );
+    let _ = writeln!(&mut output, "|---|---:|---:|---:|");
+    for person in &stats.people {
+        let _ = writeln!(
+            &mut output,
+            "| {} | {} | {} | {}% |",
+            escape_markdown_cell(&person.name),
+            format_duration(person.driver_minutes),
+            format_duration(person.navigator_minutes),
+            person.driving_percent()
         );
     }
 
@@ -785,6 +853,36 @@ mod tests {
         assert_eq!(stats.pairs[0].sessions, 2);
         assert_eq!(stats.pairs[0].minutes, 70);
         assert_eq!(stats.pairs[1].pair, "A + C");
+    }
+
+    #[test]
+    fn people_totals_split_driving_and_navigating() {
+        let sessions = vec![
+            Session::new("2026-12-19", "Mithila", "Sajid", 60, "First").unwrap(),
+            Session::new("2026-12-20", "sajid", "Mithila", 30, "Second").unwrap(),
+            Session::new("2026-12-21", "Mithila", "Rafi", 10, "Third").unwrap(),
+        ];
+        let people = summarize(&sessions).people;
+        assert_eq!(people.len(), 3);
+
+        assert_eq!(people[0].name, "Mithila");
+        assert_eq!(people[0].driver_minutes, 70);
+        assert_eq!(people[0].navigator_minutes, 30);
+        assert_eq!(people[0].driving_percent(), 70);
+
+        // "Sajid" and "sajid" are one person, under the first spelling seen.
+        assert_eq!(people[1].name, "Sajid");
+        assert_eq!(people[1].driver_minutes, 30);
+        assert_eq!(people[1].navigator_minutes, 60);
+        assert_eq!(people[1].driving_percent(), 33);
+
+        assert_eq!(people[2].name, "Rafi");
+        assert_eq!(people[2].driving_percent(), 0);
+
+        let report = render_report(&sessions);
+        assert!(report.contains("## Driving balance"));
+        assert!(report.contains("| Mithila | 1h 10m | 30m | 70% |"));
+        assert!(report.contains("| Sajid | 30m | 1h | 33% |"));
     }
 
     #[test]
