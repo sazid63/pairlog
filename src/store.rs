@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::session::{Session, HEADER, LEGACY_HEADER};
 
@@ -87,6 +87,7 @@ pub fn load_sessions_lenient(path: &Path) -> Result<(Vec<Session>, Vec<String>),
 /// Append one session to a TSV file, creating the parent directory and header if needed.
 pub fn append_session(path: &Path, session: &Session) -> Result<(), String> {
     ensure_parent(path)?;
+    back_up_log(path)?;
     let needs_header = !path.exists()
         || fs::metadata(path)
             .map(|metadata| metadata.len() == 0)
@@ -133,10 +134,47 @@ fn ends_with_newline(path: &Path) -> Result<bool, String> {
     Ok(last[0] == b'\n')
 }
 
+/// Where the copy of the log from before the last change is kept: the log's
+/// own name with `.bak` added, e.g. `sessions.tsv.bak`.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".bak");
+    path.with_file_name(name)
+}
+
+/// Copy the log to [`backup_path`] before it changes. Every add, edit,
+/// delete, and import calls this, so one bad command can always be undone by
+/// hand (or with `pairlog undo`). Only the latest copy is kept.
+///
+/// A missing or empty log has nothing worth keeping, so no backup is made and
+/// the last good backup stays. The copy goes to a temp file first and is then
+/// renamed, so a crash never leaves a half-written backup.
+fn back_up_log(path: &Path) -> Result<(), String> {
+    let has_data = fs::metadata(path)
+        .map(|metadata| metadata.len() > 0)
+        .unwrap_or(false);
+    if !has_data {
+        return Ok(());
+    }
+    let backup = backup_path(path);
+    let mut temp_name = backup.file_name().unwrap_or_default().to_os_string();
+    temp_name.push(".tmp");
+    let temp = backup.with_file_name(temp_name);
+    fs::copy(path, &temp).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("failed to back up {}: {error}", path.display())
+    })?;
+    fs::rename(&temp, &backup).map_err(|error| {
+        let _ = fs::remove_file(&temp);
+        format!("failed to write {}: {error}", backup.display())
+    })
+}
+
 /// Replace the whole log with `sessions`.
 ///
-/// The new contents go to a temporary file next to the log first and are then
-/// renamed over it, so a crash or full disk never leaves a half-written log.
+/// The old log is backed up first (see [`backup_path`]). The new contents go
+/// to a temporary file next to the log and are then renamed over it, so a
+/// crash or full disk never leaves a half-written log.
 pub fn save_sessions(path: &Path, sessions: &[Session]) -> Result<(), String> {
     ensure_parent(path)?;
     let mut text = String::with_capacity(64 * (sessions.len() + 1));
@@ -156,6 +194,10 @@ pub fn save_sessions(path: &Path, sessions: &[Session]) -> Result<(), String> {
 
     fs::write(&temp_path, text)
         .map_err(|error| format!("failed to write {}: {error}", temp_path.display()))?;
+    if let Err(error) = back_up_log(path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
+    }
     fs::rename(&temp_path, path).map_err(|error| {
         let _ = fs::remove_file(&temp_path);
         format!("failed to replace {}: {error}", path.display())
