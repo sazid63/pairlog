@@ -4,7 +4,8 @@ use std::process::ExitCode;
 
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration, init_file,
-    load_sessions, render_list, render_report, today_utc, update_session, Session, SessionFilter,
+    load_sessions, render_csv, render_json, render_list, render_report, today_utc, update_session,
+    Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -19,6 +20,7 @@ COMMANDS:
     edit      Change fields of a session by its number from `list`
     delete    Remove a session by its number from `list`
     report    Print a Markdown summary report
+    export    Print or save sessions as CSV or JSON
     init      Create the data file without adding a session
     help      Show this help text
 
@@ -41,6 +43,12 @@ EDIT OPTIONS:
 DELETE:
     pairlog delete <number>   Remove session <number> as shown by `list`
 
+EXPORT OPTIONS:
+    --format <csv|json>  Output format (required)
+    --output <path>      Write to this file instead of printing (won't overwrite without --force)
+    --force              Allow --output to replace an existing file
+    Also takes --pair, --since, and --until.
+
 LIST / REPORT OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
     --since <YYYY-MM-DD> Only include sessions on or after this date
@@ -53,6 +61,7 @@ EXAMPLES:
     pairlog delete 3
     pairlog report --file examples/sessions.tsv
     pairlog report --since 2026-12-01 --until 2026-12-31
+    pairlog export --format csv --output december.csv --since 2026-12-01
 ";
 
 enum CliError {
@@ -124,6 +133,7 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "delete" => command_delete(options, &path),
         "list" => command_view(options, &path, false),
         "report" => command_view(options, &path, true),
+        "export" => command_export(options, &path),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
 }
@@ -318,6 +328,82 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
     } else {
         Ok(render_list(&filter_numbered(&sessions, &filter)))
     }
+}
+
+fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
+    let mut format = None;
+    let mut output = None;
+    let mut force = false;
+    let mut pair = None;
+    let mut since = None;
+    let mut until = None;
+    let mut index = 0;
+    while index < options.len() {
+        match options[index].as_str() {
+            "--format" => format = Some(take_option(options, &mut index, "--format")?),
+            "--output" => output = Some(take_option(options, &mut index, "--output")?),
+            "--force" => {
+                force = true;
+                index += 1;
+            }
+            "--pair" => pair = Some(take_option(options, &mut index, "--pair")?),
+            "--since" => since = Some(take_option(options, &mut index, "--since")?),
+            "--until" => until = Some(take_option(options, &mut index, "--until")?),
+            other => {
+                return Err(CliError::Usage(format!(
+                    "unknown option for export: {other}"
+                )))
+            }
+        }
+    }
+
+    let render: fn(&[Session]) -> String = match format {
+        Some("csv") => render_csv,
+        Some("json") => render_json,
+        Some(other) => {
+            return Err(CliError::Usage(format!(
+                "--format must be csv or json, got {other:?}"
+            )))
+        }
+        None => return Err(CliError::Usage("export requires --format".to_string())),
+    };
+    let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
+    let sessions = filter_sessions(&load_sessions(path).map_err(CliError::Runtime)?, &filter);
+    let text = render(&sessions);
+
+    let Some(output) = output else {
+        return Ok(text.trim_end().to_string());
+    };
+    let output = Path::new(output);
+    let same_file = output == path
+        || matches!(
+            (std::fs::canonicalize(output), std::fs::canonicalize(path)),
+            (Ok(left), Ok(right)) if left == right
+        );
+    if same_file {
+        return Err(CliError::Usage(
+            "--output can't be the PairLog data file itself".to_string(),
+        ));
+    }
+    if output.exists() && !force {
+        return Err(CliError::Runtime(format!(
+            "{} already exists; pass --force to replace it",
+            output.display()
+        )));
+    }
+    std::fs::write(output, text).map_err(|error| {
+        CliError::Runtime(format!("failed to write {}: {error}", output.display()))
+    })?;
+    Ok(format!(
+        "Exported {} {} to {}",
+        sessions.len(),
+        if sessions.len() == 1 {
+            "session"
+        } else {
+            "sessions"
+        },
+        output.display()
+    ))
 }
 
 fn take_option<'a>(args: &'a [String], index: &mut usize, flag: &str) -> Result<&'a str, CliError> {

@@ -40,6 +40,7 @@ const state = {
   filter: "",
   since: "",
   until: "",
+  reportFormat: "markdown",
   sessions: [],
   toastTimer: null,
   filterTimer: null,
@@ -334,7 +335,7 @@ async function loadData() {
   try {
     const [sessions, report] = await Promise.all([
       invoke("list_sessions", query),
-      invoke("build_report", query),
+      invoke("build_report", { ...query, format: state.reportFormat }),
     ]);
     state.sessions = sessions;
     renderStats(sessions);
@@ -474,11 +475,18 @@ function clearDates() {
   loadData();
 }
 
+const FORMAT_NAMES = { markdown: "Markdown report", csv: "CSV", json: "JSON" };
+
+function handleFormatChange(event) {
+  state.reportFormat = event.target.value;
+  loadData();
+}
+
 async function copyReport() {
   const text = elements.reportPreview.textContent;
   try {
     await navigator.clipboard.writeText(text);
-    showToast("Markdown report copied.");
+    showToast(`${FORMAT_NAMES[state.reportFormat]} copied.`);
     return;
   } catch {
     // Fall back to a temporary textarea for webviews that restrict the clipboard API.
@@ -498,7 +506,11 @@ async function copyReport() {
     copied = false;
   }
   helper.remove();
-  showToast(copied ? "Markdown report copied." : "Could not copy automatically. Select the report text instead.");
+  showToast(
+    copied
+      ? `${FORMAT_NAMES[state.reportFormat]} copied.`
+      : "Could not copy automatically. Select the report text instead.",
+  );
 }
 
 async function refreshReport() {
@@ -526,6 +538,9 @@ async function init() {
   elements.untilInput.addEventListener("change", handleDateInput);
   elements.clearDates.addEventListener("click", clearDates);
   elements.copyReport.addEventListener("click", copyReport);
+  for (const option of document.querySelectorAll('input[name="reportFormat"]')) {
+    option.addEventListener("change", handleFormatChange);
+  }
   elements.refreshReport.addEventListener("click", refreshReport);
 
   await loadData();

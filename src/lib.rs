@@ -411,6 +411,88 @@ pub fn render_report(sessions: &[Session]) -> String {
     output
 }
 
+/// Render sessions as CSV with a header row (RFC 4180 quoting, CRLF line ends).
+///
+/// Text cells that start with `=`, `+`, `-`, `@`, or a tab are prefixed with a
+/// single quote so spreadsheet apps show them as text instead of running them
+/// as formulas.
+pub fn render_csv(sessions: &[Session]) -> String {
+    let mut output = String::from("date,driver,navigator,minutes,summary\r\n");
+    for session in sessions {
+        let _ = write!(
+            &mut output,
+            "{},{},{},{},{}\r\n",
+            csv_cell(&session.date),
+            csv_cell(&session.driver),
+            csv_cell(&session.navigator),
+            session.minutes,
+            csv_cell(&session.summary)
+        );
+    }
+    output
+}
+
+fn csv_cell(value: &str) -> String {
+    let guarded = if value.starts_with(['=', '+', '-', '@', '\t']) {
+        format!("'{value}")
+    } else {
+        value.to_string()
+    };
+    if guarded.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", guarded.replace('"', "\"\""))
+    } else {
+        guarded
+    }
+}
+
+/// Render sessions as a pretty-printed JSON array of objects.
+pub fn render_json(sessions: &[Session]) -> String {
+    if sessions.is_empty() {
+        return "[]\n".to_string();
+    }
+    let mut output = String::from("[\n");
+    for (index, session) in sessions.iter().enumerate() {
+        let _ = write!(
+            &mut output,
+            "  {{\n    \"date\": {},\n    \"driver\": {},\n    \"navigator\": {},\n    \"minutes\": {},\n    \"summary\": {}\n  }}",
+            json_string(&session.date),
+            json_string(&session.driver),
+            json_string(&session.navigator),
+            session.minutes,
+            json_string(&session.summary)
+        );
+        output.push_str(if index + 1 < sessions.len() {
+            ",\n"
+        } else {
+            "\n"
+        });
+    }
+    output.push_str("]\n");
+    output
+}
+
+fn json_string(value: &str) -> String {
+    let mut output = String::with_capacity(value.len() + 2);
+    output.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            // Escape the rest of the control range, plus the two line
+            // separators that break JavaScript string literals.
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                let _ = write!(&mut output, "\\u{:04x}", c as u32);
+            }
+            c => output.push(c),
+        }
+    }
+    output.push('"');
+    output
+}
+
 fn escape_markdown_cell(value: &str) -> String {
     value.replace('\\', "\\\\").replace('|', "\\|")
 }
@@ -881,6 +963,64 @@ mod tests {
         assert_eq!(sessions[1], session);
 
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn csv_quotes_and_guards_formulas() {
+        let sessions = vec![
+            Session::new(
+                "2026-12-21",
+                "Mithila",
+                "Sajid",
+                45,
+                "Parser, tests and \"docs\"",
+            )
+            .unwrap(),
+            Session::new("2026-12-21", "Sajid", "Mithila", 20, "=HYPERLINK(\"x\")").unwrap(),
+            Session::new("2026-12-22", "Sajid", "Mithila", 10, "-1 bug left").unwrap(),
+        ];
+        let csv = render_csv(&sessions);
+        let lines: Vec<&str> = csv.split("\r\n").collect();
+        assert_eq!(lines[0], "date,driver,navigator,minutes,summary");
+        assert_eq!(
+            lines[1],
+            "2026-12-21,Mithila,Sajid,45,\"Parser, tests and \"\"docs\"\"\""
+        );
+        assert_eq!(
+            lines[2],
+            "2026-12-21,Sajid,Mithila,20,\"'=HYPERLINK(\"\"x\"\")\""
+        );
+        assert_eq!(lines[3], "2026-12-22,Sajid,Mithila,10,'-1 bug left");
+        assert_eq!(lines[4], "");
+    }
+
+    #[test]
+    fn json_escapes_strings_and_keeps_numbers() {
+        let sessions = vec![
+            Session::new(
+                "2026-12-21",
+                "Mithila",
+                "Sajid",
+                45,
+                "Fixed \"quotes\" and \\ paths",
+            )
+            .unwrap(),
+            Session::new(
+                "2026-12-22",
+                "Sajid",
+                "Mithila",
+                20,
+                "Line\u{2028}separator",
+            )
+            .unwrap(),
+        ];
+        let json = render_json(&sessions);
+        assert!(json.starts_with("[\n  {\n    \"date\": \"2026-12-21\""));
+        assert!(json.contains("\"minutes\": 45,"));
+        assert!(json.contains("\"summary\": \"Fixed \\\"quotes\\\" and \\\\ paths\""));
+        assert!(json.contains("Line\\u2028separator"));
+        assert!(json.trim_end().ends_with(']'));
+        assert_eq!(render_json(&[]), "[]\n");
     }
 
     #[test]

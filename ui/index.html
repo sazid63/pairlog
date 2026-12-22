@@ -228,10 +228,15 @@
           <div class="panel-heading">
             <div>
               <p class="section-label">Share the progress</p>
-              <h3 id="reportTitle">Markdown report</h3>
+              <h3 id="reportTitle">Report</h3>
             </div>
             <div class="report-actions">
-              <button class="ghost-button" id="copyReport" type="button">Copy Markdown</button>
+              <div class="format-switch" role="radiogroup" aria-label="Report format">
+                <label><input type="radio" name="reportFormat" value="markdown" checked />Markdown</label>
+                <label><input type="radio" name="reportFormat" value="csv" />CSV</label>
+                <label><input type="radio" name="reportFormat" value="json" />JSON</label>
+              </div>
+              <button class="ghost-button" id="copyReport" type="button">Copy</button>
               <button class="ghost-button" id="refreshReport" type="button">Refresh</button>
             </div>
           </div>
