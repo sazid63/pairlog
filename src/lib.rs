@@ -441,6 +441,23 @@ pub fn render_report(sessions: &[Session]) -> String {
         );
     }
 
+    // A week-by-week table only helps once the sessions span more than one week.
+    let weeks = weekly_totals(sessions);
+    if weeks.len() > 1 {
+        let _ = writeln!(&mut output, "\n## Weekly totals\n");
+        let _ = writeln!(&mut output, "| Week of | Sessions | Time |");
+        let _ = writeln!(&mut output, "|---|---:|---:|");
+        for week in &weeks {
+            let _ = writeln!(
+                &mut output,
+                "| {} | {} | {} |",
+                week.week_of,
+                week.sessions,
+                format_duration(week.minutes)
+            );
+        }
+    }
+
     let _ = writeln!(&mut output, "\n## Driving balance\n");
     let _ = writeln!(
         &mut output,
@@ -800,6 +817,57 @@ pub fn today_utc() -> String {
         .unwrap_or(0);
     let (year, month, day) = civil_from_days((seconds / 86_400) as i64);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Days since 1970-01-01 for a civil date (the inverse of `civil_from_days`).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let month = i64::from(month);
+    let month_prime = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * month_prime + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The Monday that starts the week containing `date` (a valid `YYYY-MM-DD`).
+pub fn week_start(date: &str) -> String {
+    let year = date[0..4].parse::<i64>().unwrap_or(1970);
+    let month = date[5..7].parse::<u32>().unwrap_or(1);
+    let day = date[8..10].parse::<u32>().unwrap_or(1);
+    let days = days_from_civil(year, month, day);
+    // 1970-01-01 was a Thursday, so Monday is 3 days before it.
+    let monday = days - (days + 3).rem_euclid(7);
+    let (year, month, day) = civil_from_days(monday);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Totals for one Monday-to-Sunday week.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeekTotal {
+    /// The Monday that starts the week, as `YYYY-MM-DD`.
+    pub week_of: String,
+    pub sessions: usize,
+    pub minutes: u32,
+}
+
+/// Group sessions into Monday-to-Sunday weeks, oldest week first.
+pub fn weekly_totals(sessions: &[Session]) -> Vec<WeekTotal> {
+    let mut weeks: BTreeMap<String, (usize, u32)> = BTreeMap::new();
+    for session in sessions {
+        let entry = weeks.entry(week_start(&session.date)).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 += session.minutes;
+    }
+    weeks
+        .into_iter()
+        .map(|(week_of, (sessions, minutes))| WeekTotal {
+            week_of,
+            sessions,
+            minutes,
+        })
+        .collect()
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
@@ -1192,6 +1260,41 @@ mod tests {
         assert_eq!(format_duration(45), "45m");
         assert_eq!(format_duration(120), "2h");
         assert_eq!(format_duration(125), "2h 5m");
+    }
+
+    #[test]
+    fn weeks_start_on_monday_across_month_and_year_ends() {
+        assert_eq!(week_start("2026-12-21"), "2026-12-21"); // Monday
+        assert_eq!(week_start("2026-12-27"), "2026-12-21"); // Sunday
+        assert_eq!(week_start("2026-12-28"), "2026-12-28");
+        assert_eq!(week_start("2027-01-01"), "2026-12-28"); // Friday, new year
+        assert_eq!(week_start("2024-03-01"), "2024-02-26"); // leap year
+        assert_eq!(week_start("1970-01-01"), "1969-12-29");
+        for days in [-1_000, 0, 1, 20_000, 30_000] {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days);
+        }
+    }
+
+    #[test]
+    fn report_shows_weekly_totals_only_across_weeks() {
+        let one_week = vec![
+            Session::new("2026-12-21", "A", "B", 30, "Monday").unwrap(),
+            Session::new("2026-12-23", "B", "A", 45, "Wednesday").unwrap(),
+        ];
+        assert!(!render_report(&one_week).contains("## Weekly totals"));
+
+        let mut two_weeks = one_week.clone();
+        two_weeks.push(Session::new("2026-12-29", "A", "B", 60, "Next Tuesday").unwrap());
+        let weeks = weekly_totals(&two_weeks);
+        assert_eq!(weeks.len(), 2);
+        assert_eq!(weeks[0].week_of, "2026-12-21");
+        assert_eq!(weeks[0].sessions, 2);
+        assert_eq!(weeks[0].minutes, 75);
+        let report = render_report(&two_weeks);
+        assert!(report.contains("## Weekly totals"));
+        assert!(report.contains("| 2026-12-21 | 2 | 1h 15m |"));
+        assert!(report.contains("| 2026-12-28 | 1 | 1h |"));
     }
 
     #[test]
