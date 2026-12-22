@@ -34,10 +34,11 @@ ADD OPTIONS:
     --navigator <name>   Person reviewing and guiding (required)
     --minutes <number>   Session length in minutes, 1-1440 (required)
     --summary <text>     What the pair worked on (required)
+    --tags <a,b>         Optional comma-separated tags, e.g. \"bugfix,ui\" (up to 5)
     --date <YYYY-MM-DD>  Session date, or `today` / `yesterday` (default: today, local time)
 
 EDIT OPTIONS:
-    pairlog edit <number> [--driver ..] [--navigator ..] [--minutes ..] [--summary ..] [--date ..]
+    pairlog edit <number> [--driver ..] [--navigator ..] [--minutes ..] [--summary ..] [--date ..] [--tags ..]
                          Only the options you pass are changed
 
 DELETE:
@@ -47,17 +48,20 @@ EXPORT OPTIONS:
     --format <csv|json>  Output format (required)
     --output <path>      Write to this file instead of printing (won't overwrite without --force)
     --force              Allow --output to replace an existing file
-    Also takes --pair, --since, and --until.
+    Also takes --pair, --since, --until, and --tag.
 
 LIST / REPORT OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
     --since <YYYY-MM-DD> Only include sessions on or after this date
     --until <YYYY-MM-DD> Only include sessions on or before this date
+    --tag <tag>          Only include sessions with this tag
 
 EXAMPLES:
     pairlog add --driver \"Mithila Islam\" --navigator \"Sajid Hossain\" --minutes 45 --summary \"Built the CLI\"
     pairlog list --pair Mithila
     pairlog edit 3 --minutes 50
+    pairlog add --driver Sajid --navigator Mithila --minutes 30 --summary \"Fixed export\" --tags bugfix,cli
+    pairlog report --tag bugfix
     pairlog delete 3
     pairlog report --file examples/sessions.tsv
     pairlog report --since 2026-12-01 --until 2026-12-31
@@ -158,6 +162,7 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
     let mut minutes_raw = None;
     let mut summary = None;
     let mut date = None;
+    let mut tags = None;
 
     let mut index = 0;
     while index < options.len() {
@@ -167,6 +172,7 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
             "--minutes" => minutes_raw = Some(take_option(options, &mut index, "--minutes")?),
             "--summary" => summary = Some(take_option(options, &mut index, "--summary")?),
             "--date" => date = Some(take_option(options, &mut index, "--date")?),
+            "--tags" => tags = Some(take_option(options, &mut index, "--tags")?),
             other => return Err(CliError::Usage(format!("unknown option for add: {other}"))),
         }
     }
@@ -184,8 +190,9 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
         ))
     })?;
     let date = resolve_date(date);
-    let session =
-        Session::new(&date, driver, navigator, minutes, summary).map_err(CliError::Usage)?;
+    let session = Session::new(&date, driver, navigator, minutes, summary)
+        .and_then(|session| session.with_tags(tags.unwrap_or("")))
+        .map_err(CliError::Usage)?;
     append_session(path, &session).map_err(CliError::Runtime)?;
 
     Ok(format!(
@@ -209,6 +216,7 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
     let mut minutes_raw = None;
     let mut summary = None;
     let mut date = None;
+    let mut tags = None;
     let rest = &options[1..];
     let mut index = 0;
     while index < rest.len() {
@@ -218,6 +226,7 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
             "--minutes" => minutes_raw = Some(take_option(rest, &mut index, "--minutes")?),
             "--summary" => summary = Some(take_option(rest, &mut index, "--summary")?),
             "--date" => date = Some(take_option(rest, &mut index, "--date")?),
+            "--tags" => tags = Some(take_option(rest, &mut index, "--tags")?),
             other => return Err(CliError::Usage(format!("unknown option for edit: {other}"))),
         }
     }
@@ -226,9 +235,10 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
         && minutes_raw.is_none()
         && summary.is_none()
         && date.is_none()
+        && tags.is_none()
     {
         return Err(CliError::Usage(
-            "edit needs at least one of --driver, --navigator, --minutes, --summary, --date"
+            "edit needs at least one of --driver, --navigator, --minutes, --summary, --date, --tags"
                 .to_string(),
         ));
     }
@@ -259,6 +269,13 @@ fn command_edit(options: &[String], path: &Path) -> Result<String, CliError> {
         minutes,
         summary.unwrap_or(&current.summary),
     )
+    .and_then(|session| match tags {
+        Some(tags) => session.with_tags(tags),
+        None => Ok(Session {
+            tags: current.tags.clone(),
+            ..session
+        }),
+    })
     .map_err(CliError::Usage)?;
     update_session(path, number, Some(&current), updated.clone()).map_err(CliError::Runtime)?;
 
@@ -321,12 +338,14 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
     let mut pair = None;
     let mut since = None;
     let mut until = None;
+    let mut tag = None;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
             "--pair" => pair = Some(take_option(options, &mut index, "--pair")?),
             "--since" => since = Some(take_option(options, &mut index, "--since")?),
             "--until" => until = Some(take_option(options, &mut index, "--until")?),
+            "--tag" => tag = Some(take_option(options, &mut index, "--tag")?),
             other => {
                 return Err(CliError::Usage(format!(
                     "unknown option for list/report: {other}"
@@ -335,7 +354,9 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
         }
     }
 
-    let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
+    let filter = SessionFilter::new(pair, since, until)
+        .map_err(CliError::Usage)?
+        .with_tag(tag);
     let sessions = load_readable(path)?;
     if as_report {
         Ok(render_report(&filter_sessions(&sessions, &filter)))
@@ -351,6 +372,7 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
     let mut pair = None;
     let mut since = None;
     let mut until = None;
+    let mut tag = None;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
@@ -363,6 +385,7 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
             "--pair" => pair = Some(take_option(options, &mut index, "--pair")?),
             "--since" => since = Some(take_option(options, &mut index, "--since")?),
             "--until" => until = Some(take_option(options, &mut index, "--until")?),
+            "--tag" => tag = Some(take_option(options, &mut index, "--tag")?),
             other => {
                 return Err(CliError::Usage(format!(
                     "unknown option for export: {other}"
@@ -381,7 +404,9 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
         }
         None => return Err(CliError::Usage("export requires --format".to_string())),
     };
-    let filter = SessionFilter::new(pair, since, until).map_err(CliError::Usage)?;
+    let filter = SessionFilter::new(pair, since, until)
+        .map_err(CliError::Usage)?
+        .with_tag(tag);
     let sessions = filter_sessions(&load_readable(path)?, &filter);
     let text = render(&sessions);
 

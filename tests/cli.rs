@@ -448,3 +448,98 @@ fn views_skip_broken_rows_with_a_warning() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn tags_can_be_added_edited_and_filtered() {
+    let file = scratch_path("tags");
+    let file_arg = file.to_str().unwrap();
+    for (summary, tags) in [("Fixed the parser", "bugfix,CLI"), ("Built the form", "ui")] {
+        let added = run(&[
+            "add",
+            "--file",
+            file_arg,
+            "--date",
+            "2026-12-21",
+            "--driver",
+            "Mithila Islam",
+            "--navigator",
+            "Sajid Hossain",
+            "--minutes",
+            "30",
+            "--summary",
+            summary,
+            "--tags",
+            tags,
+        ]);
+        assert!(added.status.success(), "{added:?}");
+    }
+
+    let tagged = run(&["list", "--file", file_arg, "--tag", "bugfix"]);
+    let stdout = String::from_utf8_lossy(&tagged.stdout);
+    assert!(stdout.contains("Fixed the parser #bugfix #cli"));
+    assert!(!stdout.contains("Built the form"));
+
+    let edited = run(&["edit", "--file", file_arg, "2", "--tags", "ui,docs"]);
+    assert!(edited.status.success(), "{edited:?}");
+    let minutes_only = run(&["edit", "--file", file_arg, "2", "--minutes", "40"]);
+    assert!(minutes_only.status.success(), "{minutes_only:?}");
+    let report = run(&["report", "--file", file_arg, "--tag", "docs"]);
+    let report_stdout = String::from_utf8_lossy(&report.stdout);
+    assert!(report_stdout.contains("- Sessions: 1"));
+    assert!(report_stdout.contains("| docs | 1 | 40m |"));
+
+    let bad = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--driver",
+        "A",
+        "--navigator",
+        "B",
+        "--minutes",
+        "5",
+        "--summary",
+        "x",
+        "--tags",
+        "has space",
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
+
+#[test]
+fn old_five_column_logs_still_load_and_accept_new_rows() {
+    let file = scratch_path("legacy");
+    let file_arg = file.to_str().unwrap();
+    fs::write(
+        &file,
+        "date\tdriver\tnavigator\tminutes\tsummary\n2026-12-20\tMithila Islam\tSajid Hossain\t30\tOld row\n",
+    )
+    .unwrap();
+    let added = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-12-21",
+        "--driver",
+        "Sajid Hossain",
+        "--navigator",
+        "Mithila Islam",
+        "--minutes",
+        "20",
+        "--summary",
+        "New row",
+        "--tags",
+        "ui",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+    let list = run(&["list", "--file", file_arg]);
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list.stderr.is_empty(), "{list:?}");
+    assert!(stdout.contains("Old row"));
+    assert!(stdout.contains("New row #ui"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

@@ -14,6 +14,8 @@ const elements = {
   minutes: document.getElementById("minutes"),
   date: document.getElementById("date"),
   summary: document.getElementById("summary"),
+  tags: document.getElementById("tags"),
+  clearTag: document.getElementById("clearTag"),
   formError: document.getElementById("formError"),
   submitButton: document.getElementById("submitButton"),
   exampleButton: document.getElementById("exampleButton"),
@@ -47,6 +49,7 @@ const state = {
   filter: "",
   since: "",
   until: "",
+  tag: "",
   reportFormat: "markdown",
   sessions: [],
   toastTimer: null,
@@ -137,6 +140,7 @@ function startEdit(session) {
   elements.minutes.value = String(session.minutes);
   elements.date.value = session.date;
   elements.summary.value = session.summary;
+  elements.tags.value = (session.tags || []).join(", ");
   elements.formLabel.textContent = `Editing session #${session.number}`;
   elements.formTitle.textContent = "Edit a session";
   elements.exampleButton.hidden = true;
@@ -153,6 +157,7 @@ function stopEdit() {
   elements.exampleButton.hidden = false;
   elements.cancelEdit.hidden = true;
   elements.summary.value = "";
+  elements.tags.value = "";
   elements.minutes.value = "";
   elements.date.value = localToday();
   clearFormError();
@@ -166,6 +171,7 @@ function sessionFields(session) {
     navigator: session.navigator,
     minutes: session.minutes,
     summary: session.summary,
+    tags: (session.tags || []).join(","),
   };
 }
 
@@ -241,11 +247,7 @@ async function handleDelete(session, button) {
   try {
     await invoke("remove_session", {
       number: session.number,
-      date: session.date,
-      driver: session.driver,
-      navigator: session.navigator,
-      minutes: session.minutes,
-      summary: session.summary,
+      session: sessionFields(session),
     });
     if (state.editing && state.editing.number === session.number) stopEdit();
     await loadData();
@@ -280,11 +282,8 @@ function renderStats(sessions) {
   );
   elements.statPairs.textContent = String(uniquePairCount(sessions));
 
-  if (state.filter.trim() || hasDateRange()) {
-    const parts = [];
-    if (state.filter.trim()) parts.push(`"${state.filter.trim()}"`);
-    if (hasDateRange()) parts.push(describeDateRange());
-    elements.statSessionsHint.textContent = `Matching ${parts.join(", ")}`;
+  if (filterParts().length > 0) {
+    elements.statSessionsHint.textContent = `Matching ${filterParts().join(", ")}`;
   } else if (sessions.length === 0) {
     elements.statSessionsHint.textContent = "No sessions yet";
   } else {
@@ -297,7 +296,7 @@ function renderTable(sessions) {
   elements.sessionRows.replaceChildren();
 
   const byPerson = Boolean(state.filter.trim());
-  const filtered = byPerson || hasDateRange();
+  const filtered = filterParts().length > 0;
   if (sessions.length === 0) {
     elements.sessionTable.hidden = true;
     elements.emptyState.hidden = false;
@@ -307,7 +306,7 @@ function renderTable(sessions) {
         hasDateRange() ? ` ${describeDateRange()}` : " yet"
       }. Try another name or clear the filter.`;
     } else if (filtered) {
-      elements.emptyText.textContent = `No sessions ${describeDateRange()}. Try a wider range.`;
+      elements.emptyText.textContent = `No sessions match ${filterParts().join(", ")}. Try a wider filter.`;
     } else {
       elements.emptyText.textContent = "Log your first pairing session and it will show up here.";
     }
@@ -330,6 +329,15 @@ function renderTable(sessions) {
       summaryCell.className = "summary-cell";
       summaryCell.textContent = session.summary;
       summaryCell.title = session.summary;
+      for (const tag of session.tags || []) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "tag-chip";
+        chip.textContent = `#${tag}`;
+        chip.setAttribute("aria-label", `Show only sessions tagged ${tag}`);
+        chip.addEventListener("click", () => setTagFilter(tag));
+        summaryCell.append(" ", chip);
+      }
 
       row.append(
         dateCell,
@@ -345,14 +353,33 @@ function renderTable(sessions) {
 
   elements.logCount.textContent = `${sessions.length} ${plural(sessions.length, "session")}`;
   elements.filterNote.hidden = !filtered;
-  const notes = [];
-  if (byPerson) notes.push(`"${state.filter.trim()}"`);
-  if (hasDateRange()) notes.push(describeDateRange());
-  elements.filterNote.textContent = filtered ? `Filtered by ${notes.join(", ")}` : "";
+  elements.filterNote.textContent = filtered ? `Filtered by ${filterParts().join(", ")}` : "";
 }
 
 function renderReport(markdown) {
   elements.reportPreview.textContent = markdown.trimEnd();
+}
+
+// Each active filter, described for the stats hint, empty state, and footer.
+function filterParts() {
+  const parts = [];
+  if (state.filter.trim()) parts.push(`"${state.filter.trim()}"`);
+  if (hasDateRange()) parts.push(describeDateRange());
+  if (state.tag) parts.push(`#${state.tag}`);
+  return parts;
+}
+
+function setTagFilter(tag) {
+  state.tag = tag;
+  elements.clearTag.textContent = `#${tag} \u00d7`;
+  elements.clearTag.hidden = false;
+  loadData();
+}
+
+function clearTagFilter() {
+  state.tag = "";
+  elements.clearTag.hidden = true;
+  loadData();
 }
 
 function hasDateRange() {
@@ -419,6 +446,7 @@ async function loadData() {
     pair: state.filter.trim() || null,
     since: state.since || null,
     until: state.until || null,
+    tag: state.tag || null,
   };
   try {
     const [log, report] = await Promise.all([
@@ -447,6 +475,7 @@ async function handleSubmit(event) {
     navigator: elements.navigator.value.trim(),
     minutes: Number(elements.minutes.value),
     summary: elements.summary.value.trim(),
+    tags: elements.tags.value.trim(),
   };
 
   if (
@@ -474,7 +503,7 @@ async function handleSubmit(event) {
       return;
     }
 
-    const saved = await invoke("add_session", payload);
+    const saved = await invoke("add_session", { session: payload });
 
     // If an active filter would hide the new session, clear it so the user sees the entry.
     if (state.filter.trim()) {
@@ -487,6 +516,10 @@ async function handleSubmit(event) {
         state.filter = "";
         elements.clearFilter.hidden = true;
       }
+    }
+    if (state.tag && !(saved.tags || []).includes(state.tag)) {
+      state.tag = "";
+      elements.clearTag.hidden = true;
     }
     // Same for a date range that doesn't include the new session's date.
     if (
@@ -680,6 +713,7 @@ async function init() {
   elements.sinceInput.addEventListener("change", handleDateInput);
   elements.untilInput.addEventListener("change", handleDateInput);
   elements.clearDates.addEventListener("click", clearDates);
+  elements.clearTag.addEventListener("click", clearTagFilter);
   elements.copyReport.addEventListener("click", copyReport);
   for (const option of document.querySelectorAll('input[name="reportFormat"]')) {
     option.addEventListener("change", handleFormatChange);
