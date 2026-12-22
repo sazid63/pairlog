@@ -16,6 +16,7 @@ jobs:
   cli:
     name: CLI (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -36,6 +37,8 @@ jobs:
   desktop:
     name: Desktop app
     runs-on: ubuntu-latest
+    # apt sometimes hangs on a slow mirror; fail in 30 minutes instead of 6 hours.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
