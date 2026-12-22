@@ -9,7 +9,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 ## What it does
 
 - Add a session with driver, navigator, date, minutes, and a short summary.
-- Filter the session log by person.
+- Filter the session log by person and by date range.
 - Fix a typo or wrong time in a session (Edit in the app, or `pairlog edit <number> --minutes 50`).
 - Delete a session logged by mistake (two clicks in the app, or `pairlog delete <number>`).
 - Copy a Markdown report for a standup note or pull request.
@@ -39,6 +39,7 @@ The repository also keeps a small command-line version in the root crate:
 cargo run -- add --driver "Mithila Islam" --navigator "Sajid Hossain" --minutes 45 --summary "Built the session form"
 cargo run -- list
 cargo run -- report
+cargo run -- report --since 2026-12-01 --until 2026-12-31   # one month
 cargo run -- edit 2 --summary "Fixed the parser"   # only the fields you pass change
 cargo run -- delete 2   # number from the first column of `list`
 ```

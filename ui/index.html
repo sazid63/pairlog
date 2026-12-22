@@ -180,6 +180,18 @@
               </div>
             </div>
 
+            <div class="date-range" role="group" aria-label="Filter sessions by date">
+              <label>
+                <span>From</span>
+                <input id="sinceInput" type="date" />
+              </label>
+              <label>
+                <span>To</span>
+                <input id="untilInput" type="date" />
+              </label>
+              <button class="ghost-button" id="clearDates" type="button" hidden>All dates</button>
+            </div>
+
             <div class="table-wrap">
               <table id="sessionTable">
                 <thead>

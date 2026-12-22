@@ -20,6 +20,9 @@ const elements = {
   formTitle: document.getElementById("formTitle"),
   filterInput: document.getElementById("filterInput"),
   clearFilter: document.getElementById("clearFilter"),
+  sinceInput: document.getElementById("sinceInput"),
+  untilInput: document.getElementById("untilInput"),
+  clearDates: document.getElementById("clearDates"),
   sessionTable: document.getElementById("sessionTable"),
   sessionRows: document.getElementById("sessionRows"),
   emptyState: document.getElementById("emptyState"),
@@ -35,6 +38,8 @@ const elements = {
 
 const state = {
   filter: "",
+  since: "",
+  until: "",
   sessions: [],
   toastTimer: null,
   filterTimer: null,
@@ -234,8 +239,11 @@ function renderStats(sessions) {
   );
   elements.statPairs.textContent = String(uniquePairCount(sessions));
 
-  if (state.filter.trim()) {
-    elements.statSessionsHint.textContent = `Matching "${state.filter.trim()}"`;
+  if (state.filter.trim() || hasDateRange()) {
+    const parts = [];
+    if (state.filter.trim()) parts.push(`"${state.filter.trim()}"`);
+    if (hasDateRange()) parts.push(describeDateRange());
+    elements.statSessionsHint.textContent = `Matching ${parts.join(", ")}`;
   } else if (sessions.length === 0) {
     elements.statSessionsHint.textContent = "No sessions yet";
   } else {
@@ -247,14 +255,21 @@ function renderTable(sessions) {
   resetPendingDelete();
   elements.sessionRows.replaceChildren();
 
-  const filtered = Boolean(state.filter.trim());
+  const byPerson = Boolean(state.filter.trim());
+  const filtered = byPerson || hasDateRange();
   if (sessions.length === 0) {
     elements.sessionTable.hidden = true;
     elements.emptyState.hidden = false;
     elements.emptyTitle.textContent = filtered ? "No matching sessions" : "No sessions yet";
-    elements.emptyText.textContent = filtered
-      ? `No one matching "${state.filter.trim()}" is in the log yet. Try another name or clear the filter.`
-      : "Log your first pairing session and it will show up here.";
+    if (byPerson) {
+      elements.emptyText.textContent = `No one matching "${state.filter.trim()}" is in the log${
+        hasDateRange() ? ` ${describeDateRange()}` : " yet"
+      }. Try another name or clear the filter.`;
+    } else if (filtered) {
+      elements.emptyText.textContent = `No sessions ${describeDateRange()}. Try a wider range.`;
+    } else {
+      elements.emptyText.textContent = "Log your first pairing session and it will show up here.";
+    }
   } else {
     elements.sessionTable.hidden = false;
     elements.emptyState.hidden = true;
@@ -289,21 +304,37 @@ function renderTable(sessions) {
 
   elements.logCount.textContent = `${sessions.length} ${plural(sessions.length, "session")}`;
   elements.filterNote.hidden = !filtered;
-  elements.filterNote.textContent = filtered
-    ? `Filtered by "${state.filter.trim()}"`
-    : "";
+  const notes = [];
+  if (byPerson) notes.push(`"${state.filter.trim()}"`);
+  if (hasDateRange()) notes.push(describeDateRange());
+  elements.filterNote.textContent = filtered ? `Filtered by ${notes.join(", ")}` : "";
 }
 
 function renderReport(markdown) {
   elements.reportPreview.textContent = markdown.trimEnd();
 }
 
+function hasDateRange() {
+  return Boolean(state.since || state.until);
+}
+
+function describeDateRange() {
+  if (state.since && state.until) return `${state.since} to ${state.until}`;
+  if (state.since) return `from ${state.since}`;
+  if (state.until) return `up to ${state.until}`;
+  return "";
+}
+
 async function loadData() {
-  const pair = state.filter.trim() || null;
+  const query = {
+    pair: state.filter.trim() || null,
+    since: state.since || null,
+    until: state.until || null,
+  };
   try {
     const [sessions, report] = await Promise.all([
-      invoke("list_sessions", { pair }),
-      invoke("build_report", { pair }),
+      invoke("list_sessions", query),
+      invoke("build_report", query),
     ]);
     state.sessions = sessions;
     renderStats(sessions);
@@ -365,6 +396,17 @@ async function handleSubmit(event) {
         elements.clearFilter.hidden = true;
       }
     }
+    // Same for a date range that doesn't include the new session's date.
+    if (
+      (state.since && saved.date < state.since) ||
+      (state.until && saved.date > state.until)
+    ) {
+      elements.sinceInput.value = "";
+      elements.untilInput.value = "";
+      state.since = "";
+      state.until = "";
+      elements.clearDates.hidden = true;
+    }
 
     elements.summary.value = "";
     elements.minutes.value = "";
@@ -406,6 +448,30 @@ function clearFilter() {
   elements.clearFilter.hidden = true;
   loadData();
   elements.filterInput.focus();
+}
+
+function handleDateInput() {
+  let since = elements.sinceInput.value;
+  let until = elements.untilInput.value;
+  // Keep the range the right way round if the user picks an end before the start.
+  if (since && until && since > until) {
+    [since, until] = [until, since];
+    elements.sinceInput.value = since;
+    elements.untilInput.value = until;
+  }
+  state.since = since;
+  state.until = until;
+  elements.clearDates.hidden = !hasDateRange();
+  loadData();
+}
+
+function clearDates() {
+  elements.sinceInput.value = "";
+  elements.untilInput.value = "";
+  state.since = "";
+  state.until = "";
+  elements.clearDates.hidden = true;
+  loadData();
 }
 
 async function copyReport() {
@@ -456,6 +522,9 @@ async function init() {
   elements.cancelEdit.addEventListener("click", stopEdit);
   elements.filterInput.addEventListener("input", handleFilterInput);
   elements.clearFilter.addEventListener("click", clearFilter);
+  elements.sinceInput.addEventListener("change", handleDateInput);
+  elements.untilInput.addEventListener("change", handleDateInput);
+  elements.clearDates.addEventListener("click", clearDates);
   elements.copyReport.addEventListener("click", copyReport);
   elements.refreshReport.addEventListener("click", refreshReport);
 

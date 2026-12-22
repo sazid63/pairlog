@@ -194,13 +194,73 @@ pub fn filter_by_person(sessions: &[Session], person: Option<&str>) -> Vec<Sessi
         .collect()
 }
 
-/// Like [`filter_by_person`], but keeps each session's 1-based position in the
-/// full log. That number is what `list` shows and what `delete` takes.
-pub fn filter_numbered(sessions: &[Session], person: Option<&str>) -> Vec<(usize, Session)> {
+/// Which sessions to show: by person and by an inclusive date range.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SessionFilter<'a> {
+    pub person: Option<&'a str>,
+    pub since: Option<&'a str>,
+    pub until: Option<&'a str>,
+}
+
+impl<'a> SessionFilter<'a> {
+    /// Build a filter, checking that both dates are real `YYYY-MM-DD` dates and
+    /// that `since` is not after `until`.
+    pub fn new(
+        person: Option<&'a str>,
+        since: Option<&'a str>,
+        until: Option<&'a str>,
+    ) -> Result<Self, String> {
+        if let Some(since) = since {
+            validate_date(since).map_err(|error| format!("--since: {error}"))?;
+        }
+        if let Some(until) = until {
+            validate_date(until).map_err(|error| format!("--until: {error}"))?;
+        }
+        if let (Some(since), Some(until)) = (since, until) {
+            if since > until {
+                return Err(format!("--since {since} is after --until {until}"));
+            }
+        }
+        Ok(Self {
+            person,
+            since,
+            until,
+        })
+    }
+
+    /// Whether `session` passes every part of the filter.
+    pub fn matches(&self, session: &Session) -> bool {
+        // Dates are validated `YYYY-MM-DD`, so string order is date order.
+        self.person
+            .map(|name| session.involves(name))
+            .unwrap_or(true)
+            && self
+                .since
+                .map(|since| session.date.as_str() >= since)
+                .unwrap_or(true)
+            && self
+                .until
+                .map(|until| session.date.as_str() <= until)
+                .unwrap_or(true)
+    }
+}
+
+/// Keep the sessions that pass `filter`.
+pub fn filter_sessions(sessions: &[Session], filter: &SessionFilter) -> Vec<Session> {
+    sessions
+        .iter()
+        .filter(|session| filter.matches(session))
+        .cloned()
+        .collect()
+}
+
+/// Like [`filter_sessions`], but keeps each session's 1-based position in the
+/// full log. That number is what `list` shows and what `edit`/`delete` take.
+pub fn filter_numbered(sessions: &[Session], filter: &SessionFilter) -> Vec<(usize, Session)> {
     sessions
         .iter()
         .enumerate()
-        .filter(|(_, session)| person.map(|name| session.involves(name)).unwrap_or(true))
+        .filter(|(_, session)| filter.matches(session))
         .map(|(index, session)| (index + 1, session.clone()))
         .collect()
 }
@@ -634,6 +694,45 @@ mod tests {
     }
 
     #[test]
+    fn date_range_is_inclusive_and_combines_with_person() {
+        let sessions = vec![
+            Session::new("2026-11-30", "A", "B", 30, "November").unwrap(),
+            Session::new("2026-12-01", "A", "B", 30, "First of December").unwrap(),
+            Session::new("2026-12-15", "C", "D", 30, "Mid December").unwrap(),
+            Session::new("2026-12-31", "A", "C", 30, "New Year's Eve").unwrap(),
+            Session::new("2027-01-01", "A", "B", 30, "January").unwrap(),
+        ];
+        let december = SessionFilter::new(None, Some("2026-12-01"), Some("2026-12-31")).unwrap();
+        let summaries: Vec<String> = filter_sessions(&sessions, &december)
+            .into_iter()
+            .map(|session| session.summary)
+            .collect();
+        assert_eq!(
+            summaries,
+            vec!["First of December", "Mid December", "New Year's Eve"]
+        );
+
+        let since_only = SessionFilter::new(None, Some("2026-12-31"), None).unwrap();
+        assert_eq!(filter_sessions(&sessions, &since_only).len(), 2);
+
+        let person_and_dates =
+            SessionFilter::new(Some("a"), Some("2026-12-01"), Some("2026-12-31")).unwrap();
+        let numbers: Vec<usize> = filter_numbered(&sessions, &person_and_dates)
+            .into_iter()
+            .map(|(number, _)| number)
+            .collect();
+        assert_eq!(numbers, vec![2, 4]);
+    }
+
+    #[test]
+    fn date_filter_rejects_bad_or_backwards_ranges() {
+        assert!(SessionFilter::new(None, Some("2026-02-30"), None).is_err());
+        assert!(SessionFilter::new(None, None, Some("12/31/2026")).is_err());
+        assert!(SessionFilter::new(None, Some("2026-12-31"), Some("2026-12-01")).is_err());
+        assert!(SessionFilter::new(None, Some("2026-12-01"), Some("2026-12-01")).is_ok());
+    }
+
+    #[test]
     fn report_contains_totals_and_escapes_pipes() {
         let sessions = vec![
             Session::new("2026-12-21", "Mithila", "Sajid", 45, "CLI | parser").unwrap(),
@@ -668,7 +767,11 @@ mod tests {
             Session::new("2026-12-20", "C", "D", 40, "Second").unwrap(),
             Session::new("2026-12-21", "A", "C", 20, "Third").unwrap(),
         ];
-        let rows = filter_numbered(&sessions, Some("a"));
+        let filter = SessionFilter {
+            person: Some("a"),
+            ..SessionFilter::default()
+        };
+        let rows = filter_numbered(&sessions, &filter);
         let numbers: Vec<usize> = rows.iter().map(|(number, _)| *number).collect();
         assert_eq!(numbers, vec![1, 3]);
         let list = render_list(&rows);

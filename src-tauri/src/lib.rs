@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_by_person, filter_numbered, load_sessions,
-    render_report, update_session, Session,
+    append_session, delete_session, filter_numbered, filter_sessions, load_sessions, render_report,
+    update_session, Session, SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -68,11 +68,21 @@ fn data_path(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 #[tauri::command]
-fn list_sessions(app: AppHandle, pair: Option<String>) -> Result<Vec<SessionView>, String> {
+fn list_sessions(
+    app: AppHandle,
+    pair: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+) -> Result<Vec<SessionView>, String> {
     let path = data_path(&app)?;
     let sessions = load_sessions(&path)?;
-    let pair = normalize_pair(pair);
-    Ok(filter_numbered(&sessions, pair.as_deref())
+    let (pair, since, until) = (
+        normalize_pair(pair),
+        normalize_pair(since),
+        normalize_pair(until),
+    );
+    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
+    Ok(filter_numbered(&sessions, &filter)
         .into_iter()
         .map(|(number, session)| SessionView::new(number, session))
         .collect())
@@ -129,12 +139,21 @@ fn edit_session(
 }
 
 #[tauri::command]
-fn build_report(app: AppHandle, pair: Option<String>) -> Result<String, String> {
+fn build_report(
+    app: AppHandle,
+    pair: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+) -> Result<String, String> {
     let path = data_path(&app)?;
     let sessions = load_sessions(&path)?;
-    let pair = normalize_pair(pair);
-    let filtered = filter_by_person(&sessions, pair.as_deref());
-    Ok(render_report(&filtered))
+    let (pair, since, until) = (
+        normalize_pair(pair),
+        normalize_pair(since),
+        normalize_pair(until),
+    );
+    let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?;
+    Ok(render_report(&filter_sessions(&sessions, &filter)))
 }
 
 #[tauri::command]

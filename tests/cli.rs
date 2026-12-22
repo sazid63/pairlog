@@ -227,3 +227,65 @@ fn edit_changes_only_the_fields_given() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn list_and_report_accept_a_date_range() {
+    let file = scratch_path("dates");
+    let file_arg = file.to_str().unwrap();
+
+    for (date, summary) in [
+        ("2026-11-30", "Late November work"),
+        ("2026-12-05", "Early December work"),
+        ("2027-01-02", "January work"),
+    ] {
+        let added = run(&[
+            "add",
+            "--file",
+            file_arg,
+            "--date",
+            date,
+            "--driver",
+            "Mithila Islam",
+            "--navigator",
+            "Sajid Hossain",
+            "--minutes",
+            "30",
+            "--summary",
+            summary,
+        ]);
+        assert!(added.status.success(), "{added:?}");
+    }
+
+    let list = run(&[
+        "list",
+        "--file",
+        file_arg,
+        "--since",
+        "2026-12-01",
+        "--until",
+        "2026-12-31",
+    ]);
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list.status.success(), "{list:?}");
+    assert!(list_stdout.contains("Early December work"));
+    assert!(!list_stdout.contains("Late November work"));
+    assert!(!list_stdout.contains("January work"));
+
+    let report = run(&["report", "--file", file_arg, "--since", "2026-12-01"]);
+    let report_stdout = String::from_utf8_lossy(&report.stdout);
+    assert!(report_stdout.contains("- Sessions: 2"));
+
+    let backwards = run(&[
+        "list",
+        "--file",
+        file_arg,
+        "--since",
+        "2026-12-31",
+        "--until",
+        "2026-12-01",
+    ]);
+    assert_eq!(backwards.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&backwards.stderr).contains("is after"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
