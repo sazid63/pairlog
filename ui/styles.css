@@ -972,3 +972,22 @@ tbody tr:hover .row-action,
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+.log-warning {
+  margin: 0 0 12px;
+  border: 1px solid #ecc9bd;
+  border-radius: 12px;
+  background: var(--coral-soft);
+  padding: 10px 12px;
+  color: #8a3a26;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.log-warning ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}

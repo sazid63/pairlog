@@ -34,6 +34,9 @@ const elements = {
   copyReport: document.getElementById("copyReport"),
   refreshReport: document.getElementById("refreshReport"),
   toast: document.getElementById("toast"),
+  logWarning: document.getElementById("logWarning"),
+  logWarningTitle: document.getElementById("logWarningTitle"),
+  logWarningList: document.getElementById("logWarningList"),
 };
 
 const state = {
@@ -326,6 +329,32 @@ function describeDateRange() {
   return "";
 }
 
+// Rows in the data file that couldn't be read are skipped, not fatal. List
+// them so the user knows to fix the file. Editing and deleting stay blocked
+// until then, so nothing rewrites the file and loses those rows.
+function renderProblems(problems) {
+  elements.logWarningList.replaceChildren();
+  if (!problems || problems.length === 0) {
+    elements.logWarning.hidden = true;
+    return;
+  }
+  elements.logWarningTitle.textContent =
+    problems.length === 1
+      ? "1 row in your data file couldn't be read and is hidden. Fix it to edit or delete sessions."
+      : `${problems.length} rows in your data file couldn't be read and are hidden. Fix them to edit or delete sessions.`;
+  for (const problem of problems.slice(0, 5)) {
+    const item = document.createElement("li");
+    item.textContent = problem;
+    elements.logWarningList.append(item);
+  }
+  if (problems.length > 5) {
+    const item = document.createElement("li");
+    item.textContent = `...and ${problems.length - 5} more`;
+    elements.logWarningList.append(item);
+  }
+  elements.logWarning.hidden = false;
+}
+
 async function loadData() {
   const query = {
     pair: state.filter.trim() || null,
@@ -333,11 +362,13 @@ async function loadData() {
     until: state.until || null,
   };
   try {
-    const [sessions, report] = await Promise.all([
+    const [log, report] = await Promise.all([
       invoke("list_sessions", query),
       invoke("build_report", { ...query, format: state.reportFormat }),
     ]);
+    const sessions = log.sessions;
     state.sessions = sessions;
+    renderProblems(log.problems);
     renderStats(sessions);
     renderTable(sessions);
     renderReport(report);
