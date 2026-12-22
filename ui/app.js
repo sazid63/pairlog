@@ -34,6 +34,8 @@ const elements = {
   copyReport: document.getElementById("copyReport"),
   refreshReport: document.getElementById("refreshReport"),
   toast: document.getElementById("toast"),
+  toastText: document.getElementById("toastText"),
+  toastAction: document.getElementById("toastAction"),
   logWarning: document.getElementById("logWarning"),
   logWarningTitle: document.getElementById("logWarningTitle"),
   logWarningList: document.getElementById("logWarningList"),
@@ -79,13 +81,30 @@ function uniquePairCount(sessions) {
   return pairs.size;
 }
 
-function showToast(message) {
+// `action` is an optional { label, run } for a button inside the toast, such as
+// Undo. A toast with an action stays up longer so there's time to press it.
+function showToast(message, action = null) {
   window.clearTimeout(state.toastTimer);
-  elements.toast.textContent = message;
+  elements.toastText.textContent = message;
+  elements.toastAction.onclick = null;
+  if (action) {
+    elements.toastAction.textContent = action.label;
+    elements.toastAction.hidden = false;
+    elements.toastAction.onclick = () => {
+      hideToast();
+      action.run();
+    };
+  } else {
+    elements.toastAction.hidden = true;
+  }
   elements.toast.hidden = false;
-  state.toastTimer = window.setTimeout(() => {
-    elements.toast.hidden = true;
-  }, 2600);
+  state.toastTimer = window.setTimeout(hideToast, action ? 8000 : 2600);
+}
+
+function hideToast() {
+  window.clearTimeout(state.toastTimer);
+  elements.toast.hidden = true;
+  elements.toastAction.onclick = null;
 }
 
 function showFormError(message) {
@@ -228,11 +247,27 @@ async function handleDelete(session, button) {
     });
     if (state.editing && state.editing.number === session.number) stopEdit();
     await loadData();
-    showToast("Session deleted.");
+    showToast("Session deleted.", {
+      label: "Undo",
+      run: () => undoDelete(session),
+    });
   } catch (error) {
     button.disabled = false;
     showToast(`Could not delete: ${error}`);
     await loadData();
+  }
+}
+
+async function undoDelete(session) {
+  try {
+    await invoke("restore_session", {
+      number: session.number,
+      session: sessionFields(session),
+    });
+    await loadData();
+    showToast("Session restored.");
+  } catch (error) {
+    showToast(`Could not restore: ${error}`);
   }
 }
 

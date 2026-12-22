@@ -745,6 +745,18 @@ pub fn update_session(
     Ok(previous)
 }
 
+/// Put `session` back at 1-based position `number`, shifting later rows down.
+///
+/// Used to undo a delete. A `number` past the end appends instead, so undo
+/// still works if other rows were removed in the meantime.
+pub fn insert_session(path: &Path, number: usize, session: Session) -> Result<usize, String> {
+    let mut sessions = load_sessions(path)?;
+    let index = number.saturating_sub(1).min(sessions.len());
+    sessions.insert(index, session);
+    save_sessions(path, &sessions)?;
+    Ok(index + 1)
+}
+
 fn check_number(number: usize, count: usize) -> Result<(), String> {
     if number == 0 || number > count {
         return Err(format!(
@@ -1123,6 +1135,29 @@ mod tests {
             typo
         );
         assert_eq!(load_sessions(&path).unwrap(), vec![first, fixed]);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn insert_puts_a_deleted_row_back_in_place() {
+        let path = scratch_file("insert");
+        let first = Session::new("2026-12-19", "A", "B", 30, "First").unwrap();
+        let second = Session::new("2026-12-20", "C", "D", 40, "Second").unwrap();
+        let third = Session::new("2026-12-21", "A", "C", 20, "Third").unwrap();
+        save_sessions(&path, &[first.clone(), second.clone(), third.clone()]).unwrap();
+
+        let removed = delete_session(&path, 2, None).unwrap();
+        assert_eq!(insert_session(&path, 2, removed).unwrap(), 2);
+        assert_eq!(
+            load_sessions(&path).unwrap(),
+            vec![first.clone(), second.clone(), third.clone()]
+        );
+
+        // Past the end appends rather than failing.
+        let extra = Session::new("2026-12-22", "B", "D", 10, "Extra").unwrap();
+        assert_eq!(insert_session(&path, 99, extra.clone()).unwrap(), 4);
+        assert_eq!(load_sessions(&path).unwrap()[3], extra);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }

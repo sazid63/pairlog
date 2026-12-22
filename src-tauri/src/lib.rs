@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, load_sessions_lenient,
-    render_csv, render_json, render_report, update_session, Session, SessionFilter,
+    append_session, delete_session, filter_numbered, filter_sessions, insert_session,
+    load_sessions_lenient, render_csv, render_json, render_report, update_session, Session,
+    SessionFilter,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -133,6 +134,14 @@ fn remove_session(
     Ok(())
 }
 
+/// Undo a delete: put the session back where it was.
+#[tauri::command]
+fn restore_session(app: AppHandle, number: usize, session: SessionInput) -> Result<usize, String> {
+    let session = session.into_session()?;
+    let path = data_path(&app)?;
+    insert_session(&path, number, session)
+}
+
 /// Replace one row. `original` is the row as the UI last saw it; the edit is
 /// refused if the file changed on disk since then.
 #[tauri::command]
@@ -186,6 +195,7 @@ pub fn run() {
             list_sessions,
             add_session,
             remove_session,
+            restore_session,
             edit_session,
             build_report,
             data_file
