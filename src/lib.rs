@@ -683,6 +683,13 @@ pub fn render_stats(sessions: &[Session]) -> String {
         .join("\n")
 }
 
+/// The earliest and latest session dates. `sessions` must not be empty.
+fn date_span(sessions: &[Session]) -> (&str, &str) {
+    let first = sessions.iter().map(|s| s.date.as_str()).min().unwrap_or("");
+    let last = sessions.iter().map(|s| s.date.as_str()).max().unwrap_or("");
+    (first, last)
+}
+
 /// Render a Markdown report suitable for a PR description, standup note, or README.
 pub fn render_report(sessions: &[Session]) -> String {
     if sessions.is_empty() {
@@ -692,7 +699,13 @@ pub fn render_report(sessions: &[Session]) -> String {
     let stats = summarize(sessions);
     let mut output = String::new();
     let _ = writeln!(&mut output, "# Pair programming report\n");
+    let (first, last) = date_span(sessions);
     let _ = writeln!(&mut output, "- Sessions: {}", stats.sessions);
+    if first == last {
+        let _ = writeln!(&mut output, "- Date: {first}");
+    } else {
+        let _ = writeln!(&mut output, "- Dates: {first} to {last}");
+    }
     let _ = writeln!(
         &mut output,
         "- Total time: {}\n",
@@ -768,7 +781,11 @@ pub fn render_report(sessions: &[Session]) -> String {
         "| Date | Driver | Navigator | Minutes | Summary |"
     );
     let _ = writeln!(&mut output, "|---|---|---|---:|---|");
-    for session in sessions {
+    // Oldest first, even if sessions were imported or added out of order.
+    // The sort is stable, so sessions on the same day keep their log order.
+    let mut by_date: Vec<&Session> = sessions.iter().collect();
+    by_date.sort_by(|left, right| left.date.cmp(&right.date));
+    for session in by_date {
         let _ = writeln!(
             &mut output,
             "| {} | {} | {} | {} | {} |",
@@ -1906,6 +1923,24 @@ mod tests {
         assert!(stats.contains("Top tags: #ui 1h"));
         assert!(!stats.contains("One"));
         assert_eq!(render_stats(&[]), "No sessions logged yet.");
+    }
+
+    #[test]
+    fn report_shows_its_date_span_and_lists_sessions_oldest_first() {
+        let sessions = vec![
+            Session::new("2026-12-21", "A", "B", 30, "Logged first").unwrap(),
+            Session::new("2026-12-19", "A", "B", 20, "Imported later").unwrap(),
+            Session::new("2026-12-21", "B", "A", 10, "Same day, after").unwrap(),
+        ];
+        let report = render_report(&sessions);
+        assert!(report.contains("- Sessions: 3\n- Dates: 2026-12-19 to 2026-12-21\n"));
+        let imported = report.find("Imported later").unwrap();
+        let first = report.find("Logged first").unwrap();
+        let after = report.find("Same day, after").unwrap();
+        assert!(imported < first && first < after);
+
+        let one_day = render_report(&sessions[..1]);
+        assert!(one_day.contains("- Date: 2026-12-21\n"));
     }
 
     #[test]
