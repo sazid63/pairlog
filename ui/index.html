@@ -140,7 +140,10 @@
               <p class="form-error" id="formError" role="alert" hidden></p>
 
               <div class="form-footer">
-                <p class="form-hint">Stored locally. No account, no sync, no fuss.</p>
+                <p class="form-hint">
+                  Stored locally. No account, no sync, no fuss.
+                  <span class="shortcut-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> saves, <kbd>/</kbd> jumps to the filter</span>
+                </p>
                 <button class="primary-button" id="submitButton" type="submit">
                   <span class="button-label">Add session</span>
                   <span class="button-spinner" aria-hidden="true"></span>
@@ -171,7 +174,7 @@
                 <input
                   id="filterInput"
                   type="search"
-                  placeholder="Filter by person"
+                  placeholder="Filter by person  ( / )"
                   aria-label="Filter sessions by person"
                   autocomplete="off"
                 />
