@@ -2,6 +2,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod color;
 mod completions;
 
 use pairlog::{
@@ -260,11 +261,14 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(CliError::Usage(message)) => {
-            eprintln!("error: {message}\n\nRun `pairlog --help` for usage.");
+            eprintln!(
+                "{} {message}\n\nRun `pairlog --help` for usage.",
+                color::error_label(color::stderr_enabled())
+            );
             ExitCode::from(2)
         }
         Err(CliError::Runtime(message)) => {
-            eprintln!("error: {message}");
+            eprintln!("{} {message}", color::error_label(color::stderr_enabled()));
             ExitCode::from(1)
         }
     }
@@ -566,9 +570,9 @@ fn command_add(options: &[String], path: &Path) -> Result<String, CliError> {
         session.navigator
     );
     if let Some(number) = repeat_of {
-        message.push_str(&format!(
+        message.push_str(&color::notes(&format!(
             "\nNote: this looks like a repeat of session #{number} (same date, pair, length, and summary). If it was a mistake, run `pairlog undo`."
-        ));
+        ), color::stdout_enabled()));
     }
     Ok(message)
 }
@@ -741,9 +745,16 @@ fn command_view(options: &[String], path: &Path, view: View) -> Result<String, C
         View::List if json => render_json_numbered(&filter_numbered(&sessions, &filter))
             .trim_end()
             .to_string(),
-        View::List => render_list(&filter_numbered(&sessions, &filter)),
+        View::List => color::list(
+            &render_list(&filter_numbered(&sessions, &filter)),
+            color::stdout_enabled(),
+        ),
+        // Markdown is often piped into a file, so it never gets color.
         View::Report => render_report(&filter_sessions(&sessions, &filter)),
-        View::Stats => render_stats(&filter_sessions(&sessions, &filter)),
+        View::Stats => color::stats(
+            &render_stats(&filter_sessions(&sessions, &filter)),
+            color::stdout_enabled(),
+        ),
     })
 }
 
@@ -891,12 +902,13 @@ fn plural(count: usize) -> &'static str {
 /// so the user can fix them. stdout stays clean for reports and exports.
 fn load_readable(path: &Path) -> Result<Vec<Session>, CliError> {
     let (sessions, problems) = load_sessions_lenient(path).map_err(CliError::Runtime)?;
+    let warning = color::warning_label(color::stderr_enabled());
     for problem in &problems {
-        eprintln!("warning: skipped {problem}");
+        eprintln!("{warning} skipped {problem}");
     }
     if !problems.is_empty() {
         eprintln!(
-            "warning: {} {} skipped; fix {} to include {}",
+            "{warning} {} {} skipped; fix {} to include {}",
             problems.len(),
             if problems.len() == 1 {
                 "row was"
