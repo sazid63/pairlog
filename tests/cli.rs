@@ -602,3 +602,26 @@ fn import_adds_sessions_from_csv_and_skips_duplicates() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn options_accept_equals_form() {
+    let file = scratch_path("equals");
+    let file_arg = format!("--file={}", file.to_str().unwrap());
+    let added = run(&[
+        "add",
+        &file_arg,
+        "--date=2026-12-21",
+        "--driver=Mithila Islam",
+        "--navigator=Sajid Hossain",
+        "--minutes=45",
+        "--summary=Made x=y parsing work",
+        "--tags=cli",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+    let list = run(&["list", &file_arg, "--tag=cli"]);
+    let stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(stdout.contains("Made x=y parsing work #cli"));
+    assert!(stdout.contains("45"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
