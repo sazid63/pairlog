@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use pairlog::{
     append_session, delete_session, filter_numbered, filter_sessions, format_duration,
     import_sessions, init_file, load_sessions, load_sessions_lenient, parse_sessions_csv,
-    render_csv, render_json, render_list, render_report, today_local, update_session, Session,
-    SessionFilter,
+    render_csv, render_json, render_list, render_report, render_stats, today_local, update_session,
+    Session, SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -21,6 +21,7 @@ COMMANDS:
     edit      Change fields of a session by its number from `list`
     delete    Remove a session by its number from `list`
     report    Print a Markdown summary report
+    stats     Print the headline numbers: totals, streak, driving balance, pairs
     export    Print or save sessions as CSV or JSON
     import    Add sessions from a CSV file (skips ones already logged)
     init      Create the data file without adding a session
@@ -58,7 +59,7 @@ IMPORT:
                          Needs columns date, driver, navigator, minutes, summary
                          (tags optional, any order). Nothing is added if any row is bad.
 
-LIST / REPORT OPTIONS:
+LIST / REPORT / STATS OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
     --since <YYYY-MM-DD> Only include sessions on or after this date
     --until <YYYY-MM-DD> Only include sessions on or before this date
@@ -70,6 +71,7 @@ EXAMPLES:
     pairlog edit 3 --minutes 50
     pairlog add --driver Sajid --navigator Mithila --minutes 30 --summary \"Fixed export\" --tags bugfix,cli
     pairlog report --tag bugfix
+    pairlog stats --since 2026-12-01
     pairlog delete 3
     pairlog report --file examples/sessions.tsv
     pairlog report --since 2026-12-01 --until 2026-12-31
@@ -195,8 +197,9 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "add" => command_add(options, &path),
         "edit" => command_edit(options, &path),
         "delete" => command_delete(options, &path),
-        "list" => command_view(options, &path, false),
-        "report" => command_view(options, &path, true),
+        "list" => command_view(options, &path, View::List),
+        "report" => command_view(options, &path, View::Report),
+        "stats" => command_view(options, &path, View::Stats),
         "export" => command_export(options, &path),
         "import" => command_import(options, &path),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
@@ -395,7 +398,14 @@ fn resolve_date(raw: Option<&str>) -> String {
     }
 }
 
-fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<String, CliError> {
+#[derive(Clone, Copy)]
+enum View {
+    List,
+    Report,
+    Stats,
+}
+
+fn command_view(options: &[String], path: &Path, view: View) -> Result<String, CliError> {
     let mut pair = None;
     let mut since = None;
     let mut until = None;
@@ -409,7 +419,7 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
             "--tag" => tag = Some(take_option(options, &mut index, "--tag")?),
             other => {
                 return Err(CliError::Usage(format!(
-                    "unknown option for list/report: {other}"
+                    "unknown option for list/report/stats: {other}"
                 )))
             }
         }
@@ -419,11 +429,11 @@ fn command_view(options: &[String], path: &Path, as_report: bool) -> Result<Stri
         .map_err(CliError::Usage)?
         .with_tag(tag);
     let sessions = load_readable(path)?;
-    if as_report {
-        Ok(render_report(&filter_sessions(&sessions, &filter)))
-    } else {
-        Ok(render_list(&filter_numbered(&sessions, &filter)))
-    }
+    Ok(match view {
+        View::List => render_list(&filter_numbered(&sessions, &filter)),
+        View::Report => render_report(&filter_sessions(&sessions, &filter)),
+        View::Stats => render_stats(&filter_sessions(&sessions, &filter)),
+    })
 }
 
 fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {

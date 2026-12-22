@@ -546,6 +546,143 @@ fn format_row(cells: &[String; 6], widths: &[usize; 6]) -> String {
     output.trim_end().to_string()
 }
 
+/// Longest run of consecutive calendar days that each have at least one session.
+pub fn longest_streak(sessions: &[Session]) -> usize {
+    let mut days: Vec<i64> = sessions
+        .iter()
+        .map(|session| {
+            let date = &session.date;
+            days_from_civil(
+                date[0..4].parse().unwrap_or(1970),
+                date[5..7].parse().unwrap_or(1),
+                date[8..10].parse().unwrap_or(1),
+            )
+        })
+        .collect();
+    days.sort_unstable();
+    days.dedup();
+    let mut best = 0;
+    let mut current = 0;
+    let mut previous: Option<i64> = None;
+    for day in days {
+        current = match previous {
+            Some(last) if day == last + 1 => current + 1,
+            _ => 1,
+        };
+        best = best.max(current);
+        previous = Some(day);
+    }
+    best
+}
+
+/// A short plain-text summary for the `stats` command: the headline numbers,
+/// each person's driving balance, and the pairs, without the session table.
+pub fn render_stats(sessions: &[Session]) -> String {
+    if sessions.is_empty() {
+        return "No sessions logged yet.".to_string();
+    }
+    let stats = summarize(sessions);
+    let mut days: Vec<&str> = sessions
+        .iter()
+        .map(|session| session.date.as_str())
+        .collect();
+    days.sort_unstable();
+    days.dedup();
+    let longest = sessions
+        .iter()
+        .max_by_key(|session| session.minutes)
+        .map(|session| session.minutes)
+        .unwrap_or(0);
+    let average = stats.total_minutes / stats.sessions as u32;
+
+    let mut output = String::new();
+    let _ = writeln!(
+        &mut output,
+        "{} {} over {} {}, {} to {}",
+        stats.sessions,
+        if stats.sessions == 1 {
+            "session"
+        } else {
+            "sessions"
+        },
+        days.len(),
+        if days.len() == 1 { "day" } else { "days" },
+        days[0],
+        days[days.len() - 1]
+    );
+    let _ = writeln!(
+        &mut output,
+        "Total {}, average {}, longest {}",
+        format_duration(stats.total_minutes),
+        format_duration(average),
+        format_duration(longest)
+    );
+    let streak = longest_streak(sessions);
+    let _ = writeln!(
+        &mut output,
+        "Longest streak: {streak} {} in a row",
+        if streak == 1 { "day" } else { "days" }
+    );
+
+    let name_width = stats
+        .people
+        .iter()
+        .map(|person| person.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    let _ = writeln!(&mut output, "\nDriving balance");
+    for person in &stats.people {
+        let _ = writeln!(
+            &mut output,
+            "  {:<width$}  drove {:>7}  navigated {:>7}  {:>3}% driving",
+            person.name,
+            format_duration(person.driver_minutes),
+            format_duration(person.navigator_minutes),
+            person.driving_percent(),
+            width = name_width
+        );
+    }
+
+    let pair_width = stats
+        .pairs
+        .iter()
+        .map(|pair| pair.pair.chars().count())
+        .max()
+        .unwrap_or(0);
+    let _ = writeln!(&mut output, "\nPairs");
+    for pair in &stats.pairs {
+        let _ = writeln!(
+            &mut output,
+            "  {:<width$}  {:>3} {}  {:>7}",
+            pair.pair,
+            pair.sessions,
+            if pair.sessions == 1 {
+                "session "
+            } else {
+                "sessions"
+            },
+            format_duration(pair.minutes),
+            width = pair_width
+        );
+    }
+
+    let tags = tag_totals(sessions);
+    if !tags.is_empty() {
+        let shown: Vec<String> = tags
+            .iter()
+            .take(5)
+            .map(|(tag, _, minutes)| format!("#{tag} {}", format_duration(*minutes)))
+            .collect();
+        let _ = writeln!(&mut output, "\nTop tags: {}", shown.join(", "));
+    }
+
+    output
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Render a Markdown report suitable for a PR description, standup note, or README.
 pub fn render_report(sessions: &[Session]) -> String {
     if sessions.is_empty() {
@@ -1724,6 +1861,51 @@ mod tests {
         assert_eq!(load_sessions(&path).unwrap(), vec![first, second]);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn streaks_count_consecutive_days_across_month_ends() {
+        let on = |date: &str| Session::new(date, "A", "B", 10, "Work").unwrap();
+        assert_eq!(longest_streak(&[]), 0);
+        assert_eq!(
+            longest_streak(&[
+                on("2026-12-30"),
+                on("2026-12-31"),
+                on("2027-01-01"),
+                on("2027-01-01")
+            ]),
+            3
+        );
+        assert_eq!(
+            longest_streak(&[
+                on("2026-11-30"),
+                on("2026-12-01"),
+                on("2026-12-05"),
+                on("2026-12-06")
+            ]),
+            2
+        );
+    }
+
+    #[test]
+    fn stats_summarize_without_the_session_table() {
+        let sessions = vec![
+            Session::new("2026-12-19", "Mithila", "Sajid", 60, "One")
+                .unwrap()
+                .with_tags("ui")
+                .unwrap(),
+            Session::new("2026-12-20", "Sajid", "Mithila", 30, "Two").unwrap(),
+            Session::new("2026-12-22", "Mithila", "Sajid", 15, "Three").unwrap(),
+        ];
+        let stats = render_stats(&sessions);
+        assert!(stats.starts_with("3 sessions over 3 days, 2026-12-19 to 2026-12-22\n"));
+        assert!(stats.contains("Total 1h 45m, average 35m, longest 1h"));
+        assert!(stats.contains("Longest streak: 2 days in a row"));
+        assert!(stats.contains("Mithila  drove  1h 15m  navigated     30m   71% driving"));
+        assert!(stats.contains("Mithila + Sajid    3 sessions   1h 45m"));
+        assert!(stats.contains("Top tags: #ui 1h"));
+        assert!(!stats.contains("One"));
+        assert_eq!(render_stats(&[]), "No sessions logged yet.");
     }
 
     #[test]
