@@ -30,7 +30,10 @@ const COMMANDS: &[(&str, &[&str])] = &[
         ],
     ),
     ("delete", &[]),
-    ("report", &["--pair", "--since", "--until", "--tag"]),
+    (
+        "report",
+        &["--pair", "--since", "--until", "--tag", "--summary-only"],
+    ),
     ("stats", &["--pair", "--since", "--until", "--tag"]),
     (
         "export",
@@ -210,7 +213,7 @@ fn fish() -> String {
                 "format" => " -x -a \"csv json\"",
                 "date" => " -x -a \"today yesterday\"",
                 "output" => " -r -F",
-                "json" | "force" | "discard" | "dry-run" => "",
+                "json" | "force" | "discard" | "dry-run" | "summary-only" => "",
                 _ => " -x",
             };
             out.push_str(&format!(

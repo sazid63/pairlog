@@ -932,3 +932,18 @@ fn color_only_when_asked_or_on_a_terminal() {
     assert!(!String::from_utf8_lossy(&report.stdout).contains('\x1b'));
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn report_summary_only_leaves_out_the_sessions() {
+    let output = run(&[
+        "--file",
+        "examples/sessions.tsv",
+        "report",
+        "--summary-only",
+    ]);
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("## Driving balance") && !stdout.contains("## Sessions"));
+    let list = run(&["--file", "examples/sessions.tsv", "list", "--summary-only"]);
+    assert_eq!(list.status.code(), Some(2));
+}

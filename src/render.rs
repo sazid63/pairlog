@@ -202,6 +202,17 @@ fn date_span(sessions: &[Session]) -> (&str, &str) {
 
 /// Render a Markdown report suitable for a PR description, standup note, or README.
 pub fn render_report(sessions: &[Session]) -> String {
+    render_report_with(sessions, true)
+}
+
+/// The report without the long per-session table at the end: just the
+/// totals, pairs, weeks, driving balance, and tags. Handy once the log has
+/// months of sessions and you only want the numbers.
+pub fn render_report_summary(sessions: &[Session]) -> String {
+    render_report_with(sessions, false)
+}
+
+fn render_report_with(sessions: &[Session], include_sessions: bool) -> String {
     if sessions.is_empty() {
         return "# Pair programming report\n\nNo sessions logged yet.\n".to_string();
     }
@@ -283,6 +294,10 @@ pub fn render_report(sessions: &[Session]) -> String {
                 format_duration(*minutes)
             );
         }
+    }
+
+    if !include_sessions {
+        return output;
     }
 
     let _ = writeln!(&mut output, "\n## Sessions\n");
