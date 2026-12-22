@@ -2,9 +2,9 @@ use std::path::PathBuf;
 
 use pairlog::{
     append_session, delete_session, filter_by_person, filter_numbered, load_sessions,
-    render_report, Session,
+    render_report, update_session, Session,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 /// A session sent to the desktop UI.
@@ -29,6 +29,28 @@ impl SessionView {
             minutes: session.minutes,
             summary: session.summary,
         }
+    }
+}
+
+/// Session fields as the UI sends them.
+#[derive(Debug, Deserialize)]
+struct SessionInput {
+    date: String,
+    driver: String,
+    navigator: String,
+    minutes: u32,
+    summary: String,
+}
+
+impl SessionInput {
+    fn into_session(self) -> Result<Session, String> {
+        Session::new(
+            &self.date,
+            &self.driver,
+            &self.navigator,
+            self.minutes,
+            &self.summary,
+        )
     }
 }
 
@@ -90,6 +112,22 @@ fn remove_session(
     Ok(())
 }
 
+/// Replace one row. `original` is the row as the UI last saw it; the edit is
+/// refused if the file changed on disk since then.
+#[tauri::command]
+fn edit_session(
+    app: AppHandle,
+    number: usize,
+    original: SessionInput,
+    updated: SessionInput,
+) -> Result<SessionView, String> {
+    let original = original.into_session()?;
+    let updated = updated.into_session()?;
+    let path = data_path(&app)?;
+    update_session(&path, number, Some(&original), updated.clone())?;
+    Ok(SessionView::new(number, updated))
+}
+
 #[tauri::command]
 fn build_report(app: AppHandle, pair: Option<String>) -> Result<String, String> {
     let path = data_path(&app)?;
@@ -110,6 +148,7 @@ pub fn run() {
             list_sessions,
             add_session,
             remove_session,
+            edit_session,
             build_report,
             data_file
         ])

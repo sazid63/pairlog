@@ -859,7 +859,7 @@ td.action-cell {
   white-space: nowrap;
 }
 
-.row-delete {
+.row-action {
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -875,13 +875,17 @@ td.action-cell {
     color 140ms ease;
 }
 
-tbody tr:hover .row-delete,
-.row-delete:focus-visible,
+tbody tr:hover .row-action,
+.row-action:focus-visible,
 .row-delete.is-confirming {
   opacity: 1;
 }
 
-.row-delete:hover {
+.row-action + .row-action {
+  margin-left: 2px;
+}
+
+.row-action:hover {
   border-color: var(--line);
   color: var(--ink);
 }
@@ -892,7 +896,7 @@ tbody tr:hover .row-delete,
   color: var(--coral);
 }
 
-.row-delete:disabled {
+.row-action:disabled {
   cursor: wait;
   opacity: 0.5;
 }

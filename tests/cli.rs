@@ -176,3 +176,54 @@ fn delete_removes_a_session_by_its_list_number() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn edit_changes_only_the_fields_given() {
+    let file = scratch_path("edit");
+    let file_arg = file.to_str().unwrap();
+
+    let added = run(&[
+        "add",
+        "--file",
+        file_arg,
+        "--date",
+        "2026-12-21",
+        "--driver",
+        "Mithila Islam",
+        "--navigator",
+        "Sajid Hossain",
+        "--minutes",
+        "30",
+        "--summary",
+        "Wrote teh parser",
+    ]);
+    assert!(added.status.success(), "{added:?}");
+
+    let edited = run(&[
+        "edit",
+        "--file",
+        file_arg,
+        "1",
+        "--summary",
+        "Wrote the parser",
+        "--minutes",
+        "35",
+    ]);
+    assert!(edited.status.success(), "{edited:?}");
+    assert!(String::from_utf8_lossy(&edited.stdout).contains("Updated session #1"));
+
+    let list = run(&["list", "--file", file_arg]);
+    let list_stdout = String::from_utf8_lossy(&list.stdout);
+    assert!(list_stdout.contains("Wrote the parser"));
+    assert!(list_stdout.contains("35"));
+    assert!(list_stdout.contains("Mithila Islam"));
+    assert!(!list_stdout.contains("teh"));
+
+    let nothing = run(&["edit", "--file", file_arg, "1"]);
+    assert_eq!(nothing.status.code(), Some(2));
+
+    let invalid = run(&["edit", "--file", file_arg, "1", "--minutes", "0"]);
+    assert_eq!(invalid.status.code(), Some(2));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
