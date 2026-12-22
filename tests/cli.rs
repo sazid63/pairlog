@@ -543,3 +543,62 @@ fn old_five_column_logs_still_load_and_accept_new_rows() {
 
     let _ = fs::remove_dir_all(file.parent().unwrap());
 }
+
+#[test]
+fn import_adds_sessions_from_csv_and_skips_duplicates() {
+    let file = scratch_path("import");
+    let file_arg = file.to_str().unwrap();
+    let csv = file.with_file_name("in.csv");
+    fs::write(
+        &csv,
+        "Date,Driver,Navigator,Minutes,Summary,Tags\r\n\
+         2026-12-20,Mithila Islam,Sajid Hossain,30,\"Planned the import, with tests\",cli\r\n\
+         2026-12-21,Sajid Hossain,Mithila Islam,45,Wrote the parser,\r\n",
+    )
+    .unwrap();
+    let csv_arg = csv.to_str().unwrap();
+
+    let dry = run(&["import", "--file", file_arg, csv_arg, "--dry-run"]);
+    assert!(dry.status.success(), "{dry:?}");
+    assert!(String::from_utf8_lossy(&dry.stdout).contains("2 would be added"));
+    assert!(!file.exists());
+
+    let first = run(&["import", "--file", file_arg, csv_arg]);
+    assert!(first.status.success(), "{first:?}");
+    assert!(String::from_utf8_lossy(&first.stdout).contains("Imported 2 sessions"));
+
+    let again = run(&["import", "--file", file_arg, csv_arg]);
+    assert!(String::from_utf8_lossy(&again.stdout).contains("Imported 0 sessions"));
+    assert!(String::from_utf8_lossy(&again.stdout).contains("skipped 2 already logged"));
+
+    let list = run(&["list", "--file", file_arg]);
+    assert!(String::from_utf8_lossy(&list.stdout).contains("Planned the import, with tests #cli"));
+
+    // Export, then import into a fresh log: identical sessions.
+    let exported = file.with_file_name("out.csv");
+    let out_arg = exported.to_str().unwrap();
+    let export = run(&[
+        "export", "--file", file_arg, "--format", "csv", "--output", out_arg,
+    ]);
+    assert!(export.status.success(), "{export:?}");
+    let fresh = file.with_file_name("fresh.tsv");
+    let fresh_arg = fresh.to_str().unwrap();
+    let round = run(&["import", "--file", fresh_arg, out_arg]);
+    assert!(round.status.success(), "{round:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&run(&["list", "--file", fresh_arg]).stdout),
+        String::from_utf8_lossy(&list.stdout)
+    );
+
+    let bad = file.with_file_name("bad.csv");
+    fs::write(
+        &bad,
+        "date,driver,navigator,minutes,summary\n2026-13-01,A,B,5,Bad month\n",
+    )
+    .unwrap();
+    let rejected = run(&["import", "--file", file_arg, bad.to_str().unwrap()]);
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("line 2: invalid calendar date"));
+
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}

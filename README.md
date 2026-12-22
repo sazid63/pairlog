@@ -15,6 +15,7 @@ Sajid and Mithila use it to note who drove, who navigated, how long they worked,
 - Delete a session logged by mistake (two clicks in the app, or `pairlog delete <number>`).
 - Copy a Markdown report for a standup note or pull request, including how evenly each person drove and navigated.
 - Export sessions as CSV for a spreadsheet or JSON for other tools (`pairlog export --format csv`).
+- Import sessions from a CSV file, such as a spreadsheet or another PairLog export (`pairlog import sessions.csv`).
 - Store everything locally in `sessions.tsv`.
 
 ## Run the desktop app

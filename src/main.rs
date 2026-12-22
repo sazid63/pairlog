@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use pairlog::{
-    append_session, delete_session, filter_numbered, filter_sessions, format_duration, init_file,
-    load_sessions, load_sessions_lenient, render_csv, render_json, render_list, render_report,
-    today_local, update_session, Session, SessionFilter,
+    append_session, delete_session, filter_numbered, filter_sessions, format_duration,
+    import_sessions, init_file, load_sessions, load_sessions_lenient, parse_sessions_csv,
+    render_csv, render_json, render_list, render_report, today_local, update_session, Session,
+    SessionFilter,
 };
 
 const USAGE: &str = "\
@@ -21,6 +22,7 @@ COMMANDS:
     delete    Remove a session by its number from `list`
     report    Print a Markdown summary report
     export    Print or save sessions as CSV or JSON
+    import    Add sessions from a CSV file (skips ones already logged)
     init      Create the data file without adding a session
     help      Show this help text
 
@@ -49,6 +51,11 @@ EXPORT OPTIONS:
     --output <path>      Write to this file instead of printing (won't overwrite without --force)
     --force              Allow --output to replace an existing file
     Also takes --pair, --since, --until, and --tag.
+
+IMPORT:
+    pairlog import <file.csv> [--dry-run]
+                         Needs columns date, driver, navigator, minutes, summary
+                         (tags optional, any order). Nothing is added if any row is bad.
 
 LIST / REPORT OPTIONS:
     --pair <name>        Only include sessions involving this name or partial name (case-insensitive)
@@ -138,6 +145,7 @@ fn run(args: Vec<String>) -> Result<String, CliError> {
         "list" => command_view(options, &path, false),
         "report" => command_view(options, &path, true),
         "export" => command_export(options, &path),
+        "import" => command_import(options, &path),
         other => Err(CliError::Usage(format!("unknown command: {other}"))),
     }
 }
@@ -443,6 +451,73 @@ fn command_export(options: &[String], path: &Path) -> Result<String, CliError> {
         },
         output.display()
     ))
+}
+
+fn command_import(options: &[String], path: &Path) -> Result<String, CliError> {
+    let mut source = None;
+    let mut dry_run = false;
+    for option in options {
+        match option.as_str() {
+            "--dry-run" => dry_run = true,
+            flag if flag.starts_with("--") => {
+                return Err(CliError::Usage(format!(
+                    "unknown option for import: {flag}"
+                )))
+            }
+            file if source.is_none() => source = Some(file),
+            extra => {
+                return Err(CliError::Usage(format!(
+                    "unexpected argument for import: {extra}"
+                )))
+            }
+        }
+    }
+    let source =
+        Path::new(source.ok_or_else(|| CliError::Usage("import requires a CSV file".to_string()))?);
+    let text = std::fs::read_to_string(source).map_err(|error| {
+        CliError::Runtime(format!("failed to read {}: {error}", source.display()))
+    })?;
+    let incoming = parse_sessions_csv(&text)
+        .map_err(|error| CliError::Runtime(format!("{}: {error}", source.display())))?;
+    let found = incoming.len();
+
+    if dry_run {
+        let existing = load_sessions(path).map_err(CliError::Runtime)?;
+        let mut seen = existing;
+        let mut new = 0;
+        for session in incoming {
+            if !seen.contains(&session) {
+                seen.push(session);
+                new += 1;
+            }
+        }
+        return Ok(format!(
+            "Dry run: {found} {} in {}, {new} would be added, {} already logged. Nothing was changed.",
+            plural(found),
+            source.display(),
+            found - new
+        ));
+    }
+
+    let (added, skipped) = import_sessions(path, incoming).map_err(CliError::Runtime)?;
+    Ok(format!(
+        "Imported {added} {} from {}{}.",
+        plural(added),
+        source.display(),
+        if skipped > 0 {
+            format!(", skipped {skipped} already logged")
+        } else {
+            String::new()
+        }
+    ))
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 {
+        "session"
+    } else {
+        "sessions"
+    }
 }
 
 /// Load for a read-only command: skip broken rows, but say which ones on stderr
