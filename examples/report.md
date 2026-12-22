@@ -1,6 +1,7 @@
 # Pair programming report
 
 - Sessions: 5
+- Dates: 2026-12-19 to 2026-12-21
 - Total time: 2h 50m
 
 ## Pairs
