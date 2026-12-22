@@ -119,6 +119,23 @@ impl Session {
             || self.navigator.to_lowercase().contains(&needle)
     }
 
+    /// Whether `other` looks like the same session logged twice: same date,
+    /// same two people (in either role), same length, and the same summary
+    /// ignoring case and spacing. Tags don't count, since they're often added
+    /// later.
+    pub fn looks_like_repeat_of(&self, other: &Session) -> bool {
+        let squash = |text: &str| {
+            text.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        self.date == other.date
+            && self.minutes == other.minutes
+            && self.pair_label().to_lowercase() == other.pair_label().to_lowercase()
+            && squash(&self.summary) == squash(&other.summary)
+    }
+
     /// Stable, unordered label for the pair, e.g. `Mithila Islam + Sajid Hossain`.
     pub fn pair_label(&self) -> String {
         let mut names = [self.driver.as_str(), self.navigator.as_str()];

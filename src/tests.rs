@@ -713,3 +713,24 @@ fn concurrent_changes_never_lose_a_session() {
     assert_eq!(load_sessions(&path).unwrap().len(), 200);
     let _ = fs::remove_dir_all(path.parent().unwrap());
 }
+
+#[test]
+fn repeats_match_on_date_pair_length_and_summary() {
+    let base = Session::new("2026-12-20", "Sajid", "Mithila", 45, "Fixed the export").unwrap();
+    let swapped_and_spaced =
+        Session::new("2026-12-20", "mithila", "SAJID", 45, "fixed   the EXPORT").unwrap();
+    let tagged = base.clone().with_tags("bugfix").unwrap();
+    assert!(swapped_and_spaced.looks_like_repeat_of(&base));
+    assert!(tagged.looks_like_repeat_of(&base));
+
+    let other_day = Session::new("2026-12-21", "Sajid", "Mithila", 45, "Fixed the export").unwrap();
+    let other_length =
+        Session::new("2026-12-20", "Sajid", "Mithila", 50, "Fixed the export").unwrap();
+    let other_person = Session::new("2026-12-20", "Sajid", "Mina", 45, "Fixed the export").unwrap();
+    for different in [&other_day, &other_length, &other_person] {
+        assert!(!different.looks_like_repeat_of(&base));
+    }
+    let log = vec![other_day.clone(), base.clone()];
+    assert_eq!(find_repeat(&log, &swapped_and_spaced), Some(2));
+    assert_eq!(find_repeat(&log, &other_person), None);
+}

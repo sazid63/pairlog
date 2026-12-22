@@ -86,6 +86,21 @@ function uniquePairCount(sessions) {
   return pairs.size;
 }
 
+// Take back a session that was just added as an accidental repeat. The row's
+// fields go along so a log that changed in the meantime isn't touched.
+async function removeRepeat(saved) {
+  try {
+    await invoke("remove_session", {
+      number: saved.number,
+      session: sessionFields(saved),
+    });
+    await loadData();
+    showToast("Removed the repeat.");
+  } catch (error) {
+    showToast(`Could not remove it: ${error}`);
+  }
+}
+
 // `action` is an optional { label, run } for a button inside the toast, such as
 // Undo. A toast with an action stays up longer so there's time to press it.
 function showToast(message, action = null) {
@@ -503,7 +518,8 @@ async function handleSubmit(event) {
       return;
     }
 
-    const saved = await invoke("add_session", { session: payload });
+    const added = await invoke("add_session", { session: payload });
+    const saved = added.session;
 
     // If an active filter would hide the new session, clear it so the user sees the entry.
     if (state.filter.trim()) {
@@ -537,7 +553,14 @@ async function handleSubmit(event) {
     elements.minutes.value = "";
     clearFormError();
     await loadData();
-    showToast("Session added to your log.");
+    if (added.repeat_of) {
+      showToast(
+        `Session added. It looks like a repeat of #${added.repeat_of} (same date, pair, length, and summary).`,
+        { label: "Remove it", run: () => removeRepeat(saved) },
+      );
+    } else {
+      showToast("Session added to your log.");
+    }
     elements.summary.focus();
   } catch (error) {
     showFormError(String(error));

@@ -41,10 +41,12 @@ impl LogLock {
                 Err(fs::TryLockError::WouldBlock) if started.elapsed() < LOCK_WAIT => {
                     thread::sleep(Duration::from_millis(25));
                 }
-                Err(fs::TryLockError::WouldBlock) => return Err(format!(
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(format!(
                     "another PairLog window or command is still changing {}; try again in a moment",
                     path.display()
-                )),
+                ))
+                }
                 Err(fs::TryLockError::Error(error)) => {
                     return Err(format!("failed to lock {}: {error}", lock_path.display()))
                 }
