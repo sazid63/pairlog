@@ -387,18 +387,45 @@ pub fn append_session(path: &Path, session: &Session) -> Result<(), String> {
             .map(|metadata| metadata.len() == 0)
             .unwrap_or(true);
 
+    // A file edited by hand may not end with a newline. Appending straight onto
+    // it would glue the new row to the last one and corrupt both.
+    let missing_newline = !needs_header && !ends_with_newline(path)?;
+
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
 
+    if missing_newline {
+        writeln!(file).map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    }
     if needs_header {
         writeln!(file, "{HEADER}")
             .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
     }
     writeln!(file, "{}", session.to_tsv())
         .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
+fn ends_with_newline(path: &Path) -> Result<bool, String> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = fs::File::open(path)
+        .map_err(|error| format!("failed to open {}: {error}", path.display()))?;
+    let length = file
+        .metadata()
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?
+        .len();
+    if length == 0 {
+        return Ok(true);
+    }
+    file.seek(SeekFrom::End(-1))
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)
+        .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+    Ok(last[0] == b'\n')
 }
 
 /// Replace the whole log with `sessions`.
@@ -725,6 +752,32 @@ mod tests {
         assert!(load_sessions(&path).unwrap().is_empty());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn append_adds_missing_trailing_newline_first() {
+        let directory =
+            std::env::temp_dir().join(format!("pairlog-unit-{}-newline", std::process::id()));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("sessions.tsv");
+
+        // A hand-edited file whose last row has no trailing newline.
+        fs::write(
+            &path,
+            format!("{HEADER}\n2026-12-20\tA\tB\t30\tHand-edited row"),
+        )
+        .unwrap();
+
+        let session = Session::new("2026-12-21", "C", "D", 15, "Appended row").unwrap();
+        append_session(&path, &session).unwrap();
+
+        let sessions = load_sessions(&path).unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].summary, "Hand-edited row");
+        assert_eq!(sessions[1], session);
+
+        let _ = fs::remove_dir_all(&directory);
     }
 
     #[test]
