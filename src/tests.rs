@@ -652,3 +652,33 @@ fn new_sessions_keeps_order_and_skips_repeats() {
     assert_eq!(fresh, vec![make("b"), make("a")]);
     assert_eq!(skipped, 2);
 }
+
+#[test]
+fn every_change_backs_up_the_previous_log() {
+    let path = scratch_file("backup");
+    let backup = backup_path(&path);
+    assert_eq!(backup.file_name().unwrap(), "sessions.tsv.bak");
+    let first = Session::new("2026-12-19", "A", "B", 30, "First").unwrap();
+    let second = Session::new("2026-12-20", "C", "D", 40, "Second").unwrap();
+
+    // The first add has nothing to keep, so no backup yet.
+    append_session(&path, &first).unwrap();
+    assert!(!backup.exists());
+
+    append_session(&path, &second).unwrap();
+    assert_eq!(load_sessions(&backup).unwrap(), vec![first.clone()]);
+
+    delete_session(&path, 1, None).unwrap();
+    assert_eq!(
+        load_sessions(&backup).unwrap(),
+        vec![first.clone(), second.clone()]
+    );
+    assert_eq!(load_sessions(&path).unwrap(), vec![second.clone()]);
+
+    let edited = Session::new("2026-12-20", "C", "D", 45, "Second").unwrap();
+    update_session(&path, 1, None, edited).unwrap();
+    assert_eq!(load_sessions(&backup).unwrap(), vec![second]);
+    assert!(!path.with_file_name("sessions.tsv.bak.tmp").exists());
+
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}
