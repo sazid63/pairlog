@@ -19,7 +19,7 @@ Notes on how Sajid likes PairLog worked on. Read this before changing the repo, 
 - `src/session.rs`: the `Session` type, validation, tags, the TSV row format.
 - `src/dates.rs`: date checks and day arithmetic. `src/filter.rs`: `SessionFilter`.
 - `src/stats.rs`: totals. `src/render.rs`: list, stats, and report text. `src/export.rs`: CSV and JSON.
-- `src/store.rs`: reading and writing the log file. `src/tests.rs`: library unit tests.
+- `src/store.rs`: reading and writing the log file. `src/tests.rs`: library unit tests. `src/prop_tests.rs`: randomized parser and round-trip tests (no extra crates).
 
 ## Product rules
 
