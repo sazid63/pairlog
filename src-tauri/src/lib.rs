@@ -366,14 +366,25 @@ fn build_report(
     format: Option<String>,
     tag: Option<String>,
 ) -> Result<String, String> {
-    let render: fn(&[Session]) -> String = match format.as_deref().unwrap_or("markdown") {
+    report_text(&app, pair, since, until, format.as_deref(), tag)
+}
+
+fn report_text(
+    app: &AppHandle,
+    pair: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    format: Option<&str>,
+    tag: Option<String>,
+) -> Result<String, String> {
+    let render: fn(&[Session]) -> String = match format.unwrap_or("markdown") {
         "markdown" => render_report,
         "summary" => render_report_summary,
         "csv" => render_csv,
         "json" => render_json,
         other => return Err(format!("unknown report format: {other}")),
     };
-    let path = data_path(&app)?;
+    let path = data_path(app)?;
     let (sessions, _problems) = load_sessions_lenient(&path)?;
     let (pair, since, until) = (
         normalize_pair(pair),
@@ -384,6 +395,64 @@ fn build_report(
     let filter = SessionFilter::new(pair.as_deref(), since.as_deref(), until.as_deref())?
         .with_tag(tag.as_deref());
     Ok(render(&filter_sessions(&sessions, &filter)))
+}
+
+/// File name and extension the save dialog suggests for each format.
+fn suggested_file(format: &str) -> (&'static str, &'static str, &'static str) {
+    match format {
+        "csv" => ("pairlog-sessions.csv", "CSV", "csv"),
+        "json" => ("pairlog-sessions.json", "JSON", "json"),
+        "summary" => ("pairlog-summary.md", "Markdown", "md"),
+        _ => ("pairlog-report.md", "Markdown", "md"),
+    }
+}
+
+/// Save the report panel's text to a file the user picks in the system save
+/// dialog, with the same format and filters as the panel. Returns the saved
+/// file's name, or `None` if the dialog was closed.
+///
+/// The dialog runs on the Rust side, so the page never gets file access. The
+/// system dialog already asks before replacing a file. The text goes to a
+/// temp file next to it first, so a failed save never leaves half a file.
+#[tauri::command]
+async fn save_report(
+    app: AppHandle,
+    pair: Option<String>,
+    since: Option<String>,
+    until: Option<String>,
+    format: Option<String>,
+    tag: Option<String>,
+) -> Result<Option<String>, String> {
+    let format = format.unwrap_or_else(|| "markdown".to_string());
+    let text = report_text(&app, pair, since, until, Some(&format), tag)?;
+    let (default_name, filter_name, extension) = suggested_file(&format);
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Save report")
+        .set_file_name(default_name)
+        .add_filter(filter_name, &[extension])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let target = picked
+        .into_path()
+        .map_err(|error| format!("can't save there: {error}"))?;
+    let mut temp_name = target.file_name().unwrap_or_default().to_os_string();
+    temp_name.push(".pairlog-tmp");
+    let temp = target.with_file_name(temp_name);
+    std::fs::write(&temp, text).map_err(|error| format!("failed to save: {error}"))?;
+    std::fs::rename(&temp, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&temp);
+        format!("failed to save {}: {error}", target.display())
+    })?;
+    Ok(Some(
+        target
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| target.display().to_string()),
+    ))
 }
 
 /// Names already in the log, for the form's suggestions.
@@ -413,6 +482,7 @@ pub fn run() {
             data_file,
             weekly_chart,
             import_csv,
+            save_report,
             undo_last_change,
             timer_status,
             timer_start,
@@ -425,7 +495,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_pair, SessionInput};
+    use super::{normalize_pair, suggested_file, SessionInput};
+
+    #[test]
+    fn save_dialog_suggests_a_name_that_matches_the_format() {
+        assert_eq!(suggested_file("csv").0, "pairlog-sessions.csv");
+        assert_eq!(suggested_file("json").2, "json");
+        assert_eq!(suggested_file("summary").0, "pairlog-summary.md");
+        assert_eq!(suggested_file("markdown").0, "pairlog-report.md");
+    }
 
     #[test]
     fn the_form_can_send_a_typed_length_or_a_number() {

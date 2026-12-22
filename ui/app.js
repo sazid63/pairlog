@@ -37,6 +37,7 @@ const elements = {
   reportPreview: document.getElementById("reportPreview"),
   copyReport: document.getElementById("copyReport"),
   refreshReport: document.getElementById("refreshReport"),
+  saveReport: document.getElementById("saveReport"),
   toast: document.getElementById("toast"),
   toastText: document.getElementById("toastText"),
   toastAction: document.getElementById("toastAction"),
@@ -958,6 +959,26 @@ async function copyReport() {
   );
 }
 
+// Save the report panel's text to a file. The save dialog opens on the Rust
+// side, so the page never gets file access.
+async function saveReport() {
+  elements.saveReport.disabled = true;
+  try {
+    const saved = await invoke("save_report", {
+      pair: state.filter.trim() || null,
+      since: state.since || null,
+      until: state.until || null,
+      tag: state.tag || null,
+      format: state.reportFormat,
+    });
+    if (saved) showToast(`Saved ${FORMAT_NAMES[state.reportFormat]} as ${saved}.`);
+  } catch (error) {
+    showToast(`Could not save: ${error}`);
+  } finally {
+    elements.saveReport.disabled = false;
+  }
+}
+
 async function refreshReport() {
   await loadData();
   showToast("Report refreshed.");
@@ -1040,6 +1061,7 @@ async function init() {
     option.addEventListener("change", handleFormatChange);
   }
   elements.refreshReport.addEventListener("click", refreshReport);
+  elements.saveReport.addEventListener("click", saveReport);
   for (const header of document.querySelectorAll("th[data-sort]")) {
     header
       .querySelector(".sort-button")
