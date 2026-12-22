@@ -2,12 +2,14 @@ use std::path::PathBuf;
 
 use pairlog::{
     append_session, delete_session, discard_timer, filter_numbered, filter_sessions, find_repeat,
-    insert_session, known_people, load_sessions_lenient, now_unix, parse_duration, read_timer,
-    recent_weeks, render_csv, render_json, render_report, render_report_summary, start_timer,
-    stop_timer, today_local, update_session, Session, SessionFilter, Timer,
+    import_sessions, insert_session, known_people, load_sessions_lenient, now_unix, parse_duration,
+    parse_sessions_csv, read_timer, recent_weeks, render_csv, render_json, render_report,
+    render_report_summary, restore_backup, start_timer, stop_timer, today_local, update_session,
+    Session, SessionFilter, Timer,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
 
 /// A session sent to the desktop UI.
 #[derive(Debug, Serialize)]
@@ -185,6 +187,56 @@ fn edit_session(
     Ok(SessionView::new(number, updated))
 }
 
+/// What an import from the app did.
+#[derive(Debug, Serialize)]
+struct ImportResult {
+    file_name: String,
+    added: usize,
+    skipped: usize,
+}
+
+/// Pick a CSV file with the system dialog and add its sessions, skipping ones
+/// already logged. Returns `None` if the dialog was closed. Like the CLI, a
+/// file with any bad row adds nothing and the error lists every bad line.
+///
+/// The dialog runs on the Rust side, so the page itself gets no file access
+/// and no new permission is needed.
+#[tauri::command]
+async fn import_csv(app: AppHandle) -> Result<Option<ImportResult>, String> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Import sessions from CSV")
+        .add_filter("CSV", &["csv"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let source = picked
+        .into_path()
+        .map_err(|error| format!("can't open that file: {error}"))?;
+    let file_name = source
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| source.display().to_string());
+    let text = std::fs::read_to_string(&source)
+        .map_err(|error| format!("failed to read {file_name}: {error}"))?;
+    let incoming = parse_sessions_csv(&text).map_err(|error| format!("{file_name}: {error}"))?;
+    let (added, skipped) = import_sessions(&data_path(&app)?, incoming)?;
+    Ok(Some(ImportResult {
+        file_name,
+        added,
+        skipped,
+    }))
+}
+
+/// Put back the log from before the last change (the same as `pairlog
+/// undo`). Used to take back an import.
+#[tauri::command]
+fn undo_last_change(app: AppHandle) -> Result<usize, String> {
+    Ok(restore_backup(&data_path(&app)?)?.0)
+}
+
 /// One bar of the weekly chart.
 #[derive(Debug, Serialize)]
 struct WeekView {
@@ -349,6 +401,7 @@ fn data_file(app: AppHandle) -> Result<String, String> {
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             list_sessions,
             add_session,
@@ -359,6 +412,8 @@ pub fn run() {
             people,
             data_file,
             weekly_chart,
+            import_csv,
+            undo_last_change,
             timer_status,
             timer_start,
             timer_stop,

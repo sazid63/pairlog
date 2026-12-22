@@ -43,6 +43,7 @@ const elements = {
   logWarning: document.getElementById("logWarning"),
   logWarningTitle: document.getElementById("logWarningTitle"),
   logWarningList: document.getElementById("logWarningList"),
+  importCsv: document.getElementById("importCsv"),
   weeklyChart: document.getElementById("weeklyChart"),
   chartTotal: document.getElementById("chartTotal"),
   timerBar: document.getElementById("timerBar"),
@@ -110,6 +111,59 @@ async function removeRepeat(saved) {
   } catch (error) {
     showToast(`Could not remove it: ${error}`);
   }
+}
+
+// Import: the file picker opens on the Rust side, so the page never gets
+// file access. Undo puts back the log from before the import.
+async function importCsv() {
+  elements.importCsv.disabled = true;
+  try {
+    const result = await invoke("import_csv");
+    if (!result) return;
+    await loadData();
+    const skipped = result.skipped > 0 ? `, skipped ${result.skipped} already logged` : "";
+    if (result.added === 0) {
+      showToast(`Nothing new in ${result.file_name}${skipped}.`);
+      return;
+    }
+    const noun = result.added === 1 ? "session" : "sessions";
+    showToast(`Imported ${result.added} ${noun} from ${result.file_name}${skipped}.`, {
+      label: "Undo",
+      run: undoImport,
+    });
+  } catch (error) {
+    showLongMessage(`Could not import: ${error}`);
+  } finally {
+    elements.importCsv.disabled = false;
+  }
+}
+
+async function undoImport() {
+  try {
+    await invoke("undo_last_change");
+    await loadData();
+    showToast("Import undone.");
+  } catch (error) {
+    showToast(`Could not undo: ${error}`);
+  }
+}
+
+// An import error lists every bad line, which is too long for a toast, so
+// it goes in the warning box above the table.
+function showLongMessage(message) {
+  const [first, ...rest] = message.split("\n");
+  elements.logWarningTitle.textContent = first;
+  elements.logWarningList.replaceChildren(
+    ...rest
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const item = document.createElement("li");
+        item.textContent = line;
+        return item;
+      }),
+  );
+  elements.logWarning.hidden = false;
 }
 
 // Weekly chart: one bar per week, built as SVG nodes (no innerHTML, so it
@@ -991,6 +1045,7 @@ async function init() {
       .querySelector(".sort-button")
       .addEventListener("click", () => cycleSort(header.dataset.sort));
   }
+  elements.importCsv.addEventListener("click", importCsv);
   elements.startTimer.addEventListener("click", startTimer);
   elements.stopTimer.addEventListener("click", stopTimer);
   elements.discardTimer.addEventListener("click", discardTimer);
