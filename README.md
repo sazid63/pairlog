@@ -76,6 +76,8 @@ CLI sessions are stored in `.pairlog/sessions.tsv` by default. The desktop app s
 
 Before any change (add, edit, delete, import), the previous version of the log is copied to `sessions.tsv.bak` next to it. Only the latest copy is kept. If a command goes wrong, `pairlog undo` swaps the two files back, and running it again redoes the change. Changes also take a short lock on `sessions.tsv.lock`, so the app and the CLI can be open on the same file at once without losing each other's edits.
 
+In a terminal, `list` and `stats` use bold headings and errors are red. Set `NO_COLOR=1` to turn that off, or `CLICOLOR_FORCE=1` to keep color when piping. `report` is Markdown and never has color.
+
 ### Tab completion
 
 `pairlog completions <bash|zsh|fish>` prints a completion script:

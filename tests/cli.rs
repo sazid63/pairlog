@@ -884,3 +884,51 @@ fn bash_completion_script_parses_and_completes() {
     assert_eq!(unknown.status.code(), Some(2));
     let _ = fs::remove_dir_all(dir.parent().unwrap());
 }
+
+#[test]
+fn color_only_when_asked_or_on_a_terminal() {
+    let file = scratch_path("color");
+    let file_arg = file.to_str().unwrap();
+    let added = run(&[
+        "--file",
+        file_arg,
+        "add",
+        "--driver",
+        "Sajid",
+        "--navigator",
+        "Mithila",
+        "--minutes",
+        "30",
+        "--summary",
+        "Colors",
+        "--date",
+        "2026-12-20",
+    ]);
+    assert!(added.status.success());
+
+    // Piped output (as here) is plain.
+    let plain = run(&["--file", file_arg, "list"]);
+    assert!(!String::from_utf8_lossy(&plain.stdout).contains('\x1b'));
+
+    let forced = Command::new(binary())
+        .args(["--file", file_arg, "list"])
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&forced.stdout).starts_with("\x1b[1m#"));
+
+    let error = Command::new(binary())
+        .args(["--file", file_arg, "delete", "9"])
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&error.stderr).starts_with("\x1b[1;31merror:\x1b[0m"));
+
+    let report = Command::new(binary())
+        .args(["--file", file_arg, "report"])
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&report.stdout).contains('\x1b'));
+    let _ = fs::remove_dir_all(file.parent().unwrap());
+}
