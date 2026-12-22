@@ -63,6 +63,8 @@ const state = {
   editing: null,
   timer: null,
   timerTick: null,
+  // Table order: null keeps the log's own order, otherwise { key, dir }.
+  sort: null,
 };
 
 function localToday() {
@@ -411,7 +413,52 @@ function renderStats(sessions) {
   }
 }
 
-function renderTable(sessions) {
+// Dates and lengths start with the biggest first (newest, longest); names
+// start A to Z. A third click on the same column goes back to log order.
+const SORT_FIRST_DIR = { date: "desc", minutes: "desc", driver: "asc", navigator: "asc" };
+
+function compareSessions(key, left, right) {
+  if (key === "minutes") return left.minutes - right.minutes;
+  if (key === "date") return left.date < right.date ? -1 : left.date > right.date ? 1 : 0;
+  return left[key].localeCompare(right[key], undefined, { sensitivity: "base" });
+}
+
+function sortedSessions(sessions) {
+  if (!state.sort) return sessions;
+  const { key, dir } = state.sort;
+  const sign = dir === "asc" ? 1 : -1;
+  // Ties fall back to log order, so the result is the same every time.
+  return [...sessions].sort(
+    (left, right) => sign * compareSessions(key, left, right) || left.number - right.number,
+  );
+}
+
+function cycleSort(key) {
+  const first = SORT_FIRST_DIR[key];
+  const second = first === "asc" ? "desc" : "asc";
+  if (!state.sort || state.sort.key !== key) {
+    state.sort = { key, dir: first };
+  } else if (state.sort.dir === first) {
+    state.sort = { key, dir: second };
+  } else {
+    state.sort = null;
+  }
+  renderSortHeaders();
+  renderTable(state.sessions);
+}
+
+function renderSortHeaders() {
+  for (const header of document.querySelectorAll("th[data-sort]")) {
+    const active = state.sort && state.sort.key === header.dataset.sort;
+    header.setAttribute(
+      "aria-sort",
+      active ? (state.sort.dir === "asc" ? "ascending" : "descending") : "none",
+    );
+  }
+}
+
+function renderTable(unsorted) {
+  const sessions = sortedSessions(unsorted);
   resetPendingDelete();
   elements.sessionRows.replaceChildren();
 
@@ -853,6 +900,11 @@ async function init() {
     option.addEventListener("change", handleFormatChange);
   }
   elements.refreshReport.addEventListener("click", refreshReport);
+  for (const header of document.querySelectorAll("th[data-sort]")) {
+    header
+      .querySelector(".sort-button")
+      .addEventListener("click", () => cycleSort(header.dataset.sort));
+  }
   elements.startTimer.addEventListener("click", startTimer);
   elements.stopTimer.addEventListener("click", stopTimer);
   elements.discardTimer.addEventListener("click", discardTimer);

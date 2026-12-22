@@ -649,6 +649,50 @@ td.date-cell {
 }
 
 td.minutes-cell,
+.sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.sort-button::after {
+  content: "\2195";
+  opacity: 0.35;
+}
+
+th[aria-sort="ascending"] .sort-button::after {
+  content: "\2191";
+  opacity: 1;
+}
+
+th[aria-sort="descending"] .sort-button::after {
+  content: "\2193";
+  opacity: 1;
+}
+
+th[aria-sort="ascending"] .sort-button,
+th[aria-sort="descending"] .sort-button {
+  color: var(--ink);
+}
+
+.sort-button:focus-visible {
+  outline: 3px solid rgba(15, 102, 93, 0.24);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+th.num .sort-button {
+  flex-direction: row-reverse;
+}
+
 th.num {
   text-align: right;
   font-variant-numeric: tabular-nums;
